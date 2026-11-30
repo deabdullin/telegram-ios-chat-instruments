@@ -21,6 +21,8 @@ import TextInputMenu
 import Pasteboard
 import ChatPresentationInterfaceState
 import ChatInstrumentInputNode
+import AnimatedStickerNode
+import TelegramAnimatedStickerNode
 import ManagedAnimationNode
 import EditableChatTextNode
 import EmojiTextAttachmentView
@@ -4365,6 +4367,88 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private var instrumentNotes: [InstrumentNote] = []
     private var instrumentNotesDisposable: Disposable?
     private var instrumentStripView: InstrumentNoteStripView?
+    private var instrumentEmojiAnimationNode: DefaultAnimatedStickerNodeImpl?
+    private var instrumentEmojiAnimationKind: ChatInstrumentKind?
+    private var instrumentEmojiMaskLayer: CAShapeLayer?
+    private weak var instrumentEmojiMaskedView: UIView?
+    
+    /// In this build the instrument's emoji in the field plays as its animation. The text stays the plain emoji (it
+    /// is what the draft keeps and what turns the instrument on), so the animation lies over the glyph, and a mask
+    /// with a hole hides the glyph itself: a colour emoji ignores the text colour.
+    private func updateInstrumentEmoji() {
+        guard let richTextInputNode = self.richTextInputNode, let attributedText = richTextInputNode.attributedText, let kind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)), editorEmojiRect.width > 0.0, editorEmojiRect.height > 0.0 else {
+            if let instrumentEmojiAnimationNode = self.instrumentEmojiAnimationNode {
+                self.instrumentEmojiAnimationNode = nil
+                self.instrumentEmojiAnimationKind = nil
+                instrumentEmojiAnimationNode.visibility = false
+                instrumentEmojiAnimationNode.view.removeFromSuperview()
+            }
+            if let instrumentEmojiMaskLayer = self.instrumentEmojiMaskLayer {
+                self.instrumentEmojiMaskLayer = nil
+                if let maskedView = self.instrumentEmojiMaskedView, maskedView.layer.mask === instrumentEmojiMaskLayer {
+                    maskedView.layer.mask = nil
+                }
+                self.instrumentEmojiMaskedView = nil
+            }
+            return
+        }
+        let editorView = richTextInputNode.asNode.view
+        
+        // The hole stops a point short of the glyph's end, where the caret stands.
+        var hole = editorEmojiRect
+        hole.size.width = max(0.0, hole.size.width - 1.0)
+        let outerRect = editorView.bounds.insetBy(dx: -1000.0, dy: -1000.0)
+        let maskLayer: CAShapeLayer
+        if let current = self.instrumentEmojiMaskLayer {
+            maskLayer = current
+        } else {
+            maskLayer = CAShapeLayer()
+            maskLayer.fillRule = .evenOdd
+            maskLayer.fillColor = UIColor.white.cgColor
+            self.instrumentEmojiMaskLayer = maskLayer
+        }
+        if let maskedView = self.instrumentEmojiMaskedView, maskedView !== editorView, maskedView.layer.mask === maskLayer {
+            maskedView.layer.mask = nil
+        }
+        let maskPath = CGMutablePath()
+        maskPath.addRect(CGRect(origin: CGPoint(), size: outerRect.size))
+        maskPath.addRect(hole.offsetBy(dx: -outerRect.minX, dy: -outerRect.minY))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        maskLayer.frame = outerRect
+        maskLayer.path = maskPath
+        CATransaction.commit()
+        if editorView.layer.mask !== maskLayer {
+            editorView.layer.mask = maskLayer
+        }
+        self.instrumentEmojiMaskedView = editorView
+        
+        let hostView = self.textInputContainerBackgroundView.contentView
+        let emojiRect = editorView.convert(editorEmojiRect, to: hostView)
+        // The animation's frame has a margin around the drawing, so it is drawn a little larger than the glyph.
+        let side = floor(emojiRect.height * 1.25)
+        let animationFrame = CGRect(x: floor(emojiRect.midX - side * 0.5), y: floor(emojiRect.midY - side * 0.5), width: side, height: side)
+        
+        let animationNode: DefaultAnimatedStickerNodeImpl
+        if let current = self.instrumentEmojiAnimationNode, self.instrumentEmojiAnimationKind == kind, current.view.superview === hostView {
+            animationNode = current
+        } else {
+            if let current = self.instrumentEmojiAnimationNode {
+                current.visibility = false
+                current.view.removeFromSuperview()
+            }
+            animationNode = DefaultAnimatedStickerNodeImpl()
+            animationNode.isUserInteractionEnabled = false
+            let pixelSide = Int(side * UIScreenScale)
+            animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: kind.animationName), width: pixelSide, height: pixelSide, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
+            hostView.addSubview(animationNode.view)
+            self.instrumentEmojiAnimationNode = animationNode
+            self.instrumentEmojiAnimationKind = kind
+            animationNode.visibility = true
+        }
+        animationNode.frame = animationFrame
+        animationNode.updateLayout(size: animationFrame.size)
+    }
     
     /// The melody played on the instrument panel, drawn as a strip of notes beside the instrument's emoji while the
     /// field holds just that emoji.
@@ -4425,6 +4509,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     private func updateInputField(textInputFrame: CGRect, transition: ComponentTransition) {
         self.updateInstrumentStrip()
+        self.updateInstrumentEmoji()
         
         guard let richTextInputNode = self.richTextInputNode, let context = self.context else {
             return
