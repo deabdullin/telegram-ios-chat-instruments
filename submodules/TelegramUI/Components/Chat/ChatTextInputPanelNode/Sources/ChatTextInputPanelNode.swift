@@ -1859,6 +1859,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var wasEditingMedia = false
         var hadMediaDraft = false
+        var wasInstrument = false
         if let interfaceState = self.presentationInterfaceState {
             if let editMessageState = interfaceState.editMessageState {
                 if case let .media(value) = editMessageState.content {
@@ -1866,6 +1867,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 }
             }
             hadMediaDraft = interfaceState.interfaceState.mediaDraftState != nil
+            if case .instrument = interfaceState.inputMode {
+                wasInstrument = true
+            }
         }
                 
         var isMediaEnabled = true
@@ -1887,6 +1891,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         hasMediaDraft = interfaceState.interfaceState.mediaDraftState != nil
+        // While an instrument plays, the attachment button is its trash: it clears the emoji and the melody.
+        var isInstrument = false
+        if case .instrument = interfaceState.inputMode {
+            isInstrument = true
+        }
         
         let hasForward = interfaceState.interfaceState.forwardMessageIds != nil
         
@@ -1922,13 +1931,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let attachmentButtonAlpha: CGFloat
         if displayMediaButton {
-            attachmentButtonAlpha = isMediaEnabled ? 1.0 : 0.4
+            attachmentButtonAlpha = (isMediaEnabled || isInstrument) ? 1.0 : 0.4
         } else {
             attachmentButtonAlpha = 0.0
         }
         
         transition.updateAlpha(layer: self.attachmentButtonBackground.layer, alpha: attachmentButtonAlpha)
-        self.attachmentButton.isEnabled = isMediaEnabled && !isRecording
+        self.attachmentButton.isEnabled = (isMediaEnabled || isInstrument) && !isRecording
+        self.attachmentButton.accessibilityLabel = isInstrument ? interfaceState.strings.Common_Delete : interfaceState.strings.VoiceOver_AttachMedia
         self.attachmentButton.accessibilityTraits = (!isSlowmodeActive || isMediaEnabled) ? [.button] : [.button, .notEnabled]
         self.attachmentButtonDisabledNode.isHidden = !isSlowmodeActive || isMediaEnabled
         
@@ -2217,7 +2227,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         self.attachmentButtonIcon.image = nil
                         self.attachmentButtonIcon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
                     }
-                } else if interfaceState.interfaceState.mediaDraftState != nil {
+                } else if interfaceState.interfaceState.mediaDraftState != nil || isInstrument {
                     self.attachmentButtonIcon.image = UIImage(bundleImageName: "Chat/Context Menu/Delete")?.withRenderingMode(.alwaysTemplate)
                     self.attachmentButtonIcon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
                 } else if isEditingMedia {
@@ -2250,14 +2260,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     }
                 }
                 
-                if wasEditingMedia != isEditingMedia || hadMediaDraft != hasMediaDraft || isFirstTime {
+                if wasEditingMedia != isEditingMedia || hadMediaDraft != hasMediaDraft || wasInstrument != isInstrument || isFirstTime {
                     if let customLeftAction = self.customLeftAction {
                         switch customLeftAction {
                         case .empty, .toggleExpanded, .settings:
                             self.attachmentButtonIcon.image = nil
                             self.attachmentButtonIcon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
                         }
-                    } else if interfaceState.interfaceState.mediaDraftState != nil {
+                    } else if interfaceState.interfaceState.mediaDraftState != nil || isInstrument {
                         self.attachmentButtonIcon.image = UIImage(bundleImageName: "Chat/Context Menu/Delete")?.withRenderingMode(.alwaysTemplate)
                         self.attachmentButtonIcon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
                     } else if isEditingMedia {
@@ -6402,7 +6412,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc func attachmentButtonPressed() {
-        if let presentationInterfaceState = self.presentationInterfaceState, presentationInterfaceState.interfaceState.mediaDraftState != nil {
+        if let presentationInterfaceState = self.presentationInterfaceState, case .instrument = presentationInterfaceState.inputMode {
+            // The instrument's trash: the field empties, which also drops the melody, and the keyboard comes back.
+            self.interfaceInteraction?.updateTextInputStateAndMode { _, _ in
+                return (ChatTextInputState(), .text)
+            }
+        } else if let presentationInterfaceState = self.presentationInterfaceState, presentationInterfaceState.interfaceState.mediaDraftState != nil {
             self.viewOnce = false
             self.audioRecordingRemoveAnimationState = .previewToAttachButton
             self.interfaceInteraction?.deleteRecordedMedia()
