@@ -53,6 +53,7 @@ import ChatSideTopicsPanel
 import GlassBackgroundComponent
 import ChatThemeScreen
 import ChatTextInputPanelNode
+import ChatInstrumentInputNode
 import ChatInputAccessoryPanel
 import ChatMessageTextBubbleContentNode
 import ChatMessagePollBubbleContentNode
@@ -298,6 +299,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private(set) var inputNode: ChatInputNode?
     private var disappearingNode: ChatInputNode?
+    /// The melody played into the composer. The chat keeps it, not the instrument panel, so it outlives the panel while
+    /// the composer still holds the instrument's emoji.
+    let instrumentSession = ChatInstrumentSession()
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
     
@@ -1920,7 +1924,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             previewing = false
         }
         
-        let inputNodeForState = inputNodeForChatPresentationIntefaceState(self.chatPresentationInterfaceState, context: self.context, currentNode: self.inputNode, interfaceInteraction: self.interfaceInteraction, controllerInteraction: self.controllerInteraction, inputPanelNode: self.inputPanelNode, makeMediaInputNode: {
+        let inputNodeForState = inputNodeForChatPresentationIntefaceState(self.chatPresentationInterfaceState, context: self.context, currentNode: self.inputNode, interfaceInteraction: self.interfaceInteraction, controllerInteraction: self.controllerInteraction, inputPanelNode: self.inputPanelNode, instrumentSession: self.instrumentSession, makeMediaInputNode: {
             return self.makeMediaInputNode()
         })
         
@@ -3836,6 +3840,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     func updateChatPresentationInterfaceState(_ chatPresentationInterfaceState: ChatPresentationInterfaceState, transition: ContainedViewLayoutTransition, interactive: Bool, forceLayout: Bool, completion: @escaping (ContainedViewLayoutTransition) -> Void) {
         self.selectedMessages = chatPresentationInterfaceState.interfaceState.selectionState?.selectedIds
+        
+        // The melody belongs to the instrument's emoji: once the composer holds anything else, it is gone.
+        if chatInstrumentKind(inputText: chatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) == nil {
+            self.instrumentSession.clear()
+        }
         
         var textStateUpdated = false
         if let textInputPanelNode = self.textInputPanelNode {

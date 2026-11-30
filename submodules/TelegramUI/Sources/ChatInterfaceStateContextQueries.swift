@@ -15,6 +15,10 @@ import ChatContextQuery
 
 func contextQueryResultStateForChatInterfacePresentationState(_ chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, currentQueryStates: inout [ChatPresentationInputQueryKind: (ChatPresentationInputQuery, Disposable)], requestBotLocationStatus: @escaping (EnginePeer.Id) -> Void) -> [ChatPresentationInputQueryKind: ChatContextQueryUpdate] {
     let inputQueries = inputContextQueriesForChatPresentationIntefaceState(chatPresentationInterfaceState).filter({ query in
+        // The instrument's emoji is the whole text: no stickers or emoji suggested for it over the panel.
+        if case .instrument = chatPresentationInterfaceState.inputMode {
+            return false
+        }
         if chatPresentationInterfaceState.editMessageState != nil {
             switch query {
                 case .contextRequest, .command, .emoji:

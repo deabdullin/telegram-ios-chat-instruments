@@ -383,6 +383,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatInputPanelNode",
         "//submodules/TelegramUI/Components/TabBarLayout",
         "//submodules/TelegramUI/Components/Chat/ChatButtonKeyboardInputNode",
+        "//submodules/TelegramUI/Components/Chat/ChatInstrumentInputNode",
         "//submodules/TelegramUI/Components/Chat/ChatChannelSubscriberInputPanelNode",
         "//submodules/TelegramUI/Components/Chat/ChatContextResultPeekContent",
         "//submodules/TelegramUI/Components/Chat/ChatInputContextPanelNode",

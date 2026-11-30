@@ -4424,6 +4424,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if !richTextInputNode.isInputFirstResponder {
             hasTrackingView = false
         }
+        // The instrument's emoji is not a query: no emoji suggestion over the instrument panel.
+        if let presentationInterfaceState = self.presentationInterfaceState, case .instrument = presentationInterfaceState.inputMode {
+            hasTrackingView = false
+        }
         
         if !hasTrackingView {
             if let currentEmojiSuggestion = self.currentEmojiSuggestion {

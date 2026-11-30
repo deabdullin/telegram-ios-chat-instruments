@@ -10,8 +10,9 @@ import ChatEntityKeyboardInputNode
 import ChatInputPanelNode
 import ChatButtonKeyboardInputNode
 import ChatTextInputPanelNode
+import ChatInstrumentInputNode
 
-func inputNodeForChatPresentationIntefaceState(_ chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, currentNode: ChatInputNode?, interfaceInteraction: ChatPanelInterfaceInteraction?, controllerInteraction: ChatControllerInteraction, inputPanelNode: ChatInputPanelNode?, makeMediaInputNode: () -> ChatInputNode?) -> ChatInputNode? {
+func inputNodeForChatPresentationIntefaceState(_ chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, currentNode: ChatInputNode?, interfaceInteraction: ChatPanelInterfaceInteraction?, controllerInteraction: ChatControllerInteraction, inputPanelNode: ChatInputPanelNode?, instrumentSession: ChatInstrumentSession, makeMediaInputNode: () -> ChatInputNode?) -> ChatInputNode? {
     if let inputPanelNode = inputPanelNode, !(inputPanelNode is ChatTextInputPanelNode) {
         return nil
     }
@@ -44,8 +45,13 @@ func inputNodeForChatPresentationIntefaceState(_ chatPresentationInterfaceState:
         }
     case .none, .text:
         return nil
-    case .instrument:
-        // The instrument panel comes with the next step; until then the mode only hides the keyboard.
-        return nil
+    case let .instrument(kind):
+        if let currentNode = currentNode as? ChatInstrumentInputNode, currentNode.kind == kind {
+            return currentNode
+        } else {
+            let inputNode = ChatInstrumentInputNode(context: context, kind: kind, session: instrumentSession)
+            inputNode.interfaceInteraction = interfaceInteraction
+            return inputNode
+        }
     }
 }
