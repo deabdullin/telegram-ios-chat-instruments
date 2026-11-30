@@ -22,8 +22,10 @@ public extension InstrumentVoice {
 
 public func makeInstrumentVoice(kind: ChatInstrumentKind, sampleRate: Double) -> InstrumentVoice {
     switch kind {
-    case .piano, .guitar:
+    case .piano:
         return InstrumentSynth(sampleRate: sampleRate)
+    case .guitar:
+        return GuitarSynth(sampleRate: sampleRate)
     case .drums:
         return DrumSynth(sampleRate: sampleRate)
     }
@@ -32,8 +34,10 @@ public func makeInstrumentVoice(kind: ChatInstrumentKind, sampleRate: Double) ->
 /// How long the melody keeps sounding after its last note ends: a piano note's release, a cymbal's ring.
 public func instrumentReleaseTail(kind: ChatInstrumentKind) -> Double {
     switch kind {
-    case .piano, .guitar:
+    case .piano:
         return 0.4
+    case .guitar:
+        return 2.0
     case .drums:
         return 1.5
     }

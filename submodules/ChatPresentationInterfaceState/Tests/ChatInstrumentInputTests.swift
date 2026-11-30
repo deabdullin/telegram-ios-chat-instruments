@@ -40,7 +40,7 @@ final class ChatInstrumentInputTests: XCTestCase {
     func testOnlyAvailableInstrumentsCount() {
         XCTAssertEqual(chatInstrumentKind(inputText: self.text("\u{1F3B9}"), available: [.piano]), .piano)
         XCTAssertNil(chatInstrumentKind(inputText: self.text("\u{1F941}"), available: [.piano]))
-        XCTAssertEqual(ChatInstrumentKind.available, [.piano, .drums])
+        XCTAssertEqual(ChatInstrumentKind.available, [.piano, .drums, .guitar])
     }
 
     func testKeyboardTurnsIntoTheInstrumentAndBack() {

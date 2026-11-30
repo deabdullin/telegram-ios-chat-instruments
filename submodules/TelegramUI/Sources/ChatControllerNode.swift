@@ -303,6 +303,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// The melody played into the composer. The chat keeps it, not the instrument panel, so it outlives the panel while
     /// the composer still holds the instrument's emoji.
     let instrumentSession = ChatInstrumentSession()
+    /// The guitar's chord capsule over the chat, beside the fretboard; there only while the guitar panel is.
+    private var guitarChordSelector: GuitarChordSelectorView?
     private var isSendingInstrumentMelody = false
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
@@ -2945,6 +2947,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updateFrame(node: self.navigateButtons, frame: apparentNavigateButtonsFrame)
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
         
+        self.updateGuitarChordSelector(bottom: apparentNavigateButtonsFrame.maxY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
+        
         if let secondaryInputPanelNode = self.secondaryInputPanelNode, let apparentSecondaryInputPanelFrame = apparentSecondaryInputPanelFrame, !secondaryInputPanelNode.frame.equalTo(apparentSecondaryInputPanelFrame) {
             if immediatelyLayoutSecondaryInputPanelAndAnimateAppearance {
                 secondaryInputPanelNode.frame = apparentSecondaryInputPanelFrame.offsetBy(dx: 0.0, dy: apparentSecondaryInputPanelFrame.height + previousInputPanelBackgroundFrame.maxY - apparentSecondaryInputPanelFrame.maxY)
@@ -4180,6 +4184,58 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     func dismissTextInput() {
         if let firstResponder = self.view.window?.findFirstResponder() {
             firstResponder.resignFirstResponder()
+        }
+    }
+    
+    /// Shows the chord capsule while the guitar panel is up, at the chat's right edge above the input panel (where the
+    /// scroll-down button sits), and takes it away with the panel. A chord still held when it goes is let go.
+    private func updateGuitarChordSelector(bottom: CGFloat, right: CGFloat, top: CGFloat, transition: ContainedViewLayoutTransition) {
+        var isGuitar = false
+        if case .instrument(.guitar) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .guitar {
+            isGuitar = true
+        }
+        let height = min(360.0, max(0.0, bottom - top))
+        let width = GuitarChordSelectorView.width
+        let frame = CGRect(x: right - width, y: bottom - height, width: width, height: height)
+        
+        if isGuitar && height >= 120.0 {
+            let selector: GuitarChordSelectorView
+            var appeared = false
+            if let current = self.guitarChordSelector {
+                selector = current
+            } else {
+                selector = GuitarChordSelectorView(frame: frame)
+                selector.heldChordChanged = { [weak self] chord in
+                    self?.instrumentSession.heldGuitarChord = chord
+                }
+                self.contentContainerNode.contentNode.view.addSubview(selector)
+                self.guitarChordSelector = selector
+                appeared = true
+            }
+            if appeared {
+                selector.frame = frame
+                selector.update(size: frame.size, isDark: self.chatPresentationInterfaceState.theme.overallDarkAppearance, transition: .immediate)
+                selector.alpha = 0.0
+                selector.transform = CGAffineTransform(translationX: width + 16.0, y: 0.0)
+                UIView.animate(withDuration: 0.3, delay: 0.0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
+                    selector.alpha = 1.0
+                    selector.transform = .identity
+                })
+            } else {
+                transition.updateFrame(view: selector, frame: frame)
+                selector.update(size: frame.size, isDark: self.chatPresentationInterfaceState.theme.overallDarkAppearance, transition: ComponentTransition(transition))
+            }
+        } else if let selector = self.guitarChordSelector {
+            self.guitarChordSelector = nil
+            selector.releaseHeldChord()
+            self.instrumentSession.heldGuitarChord = nil
+            selector.isUserInteractionEnabled = false
+            UIView.animate(withDuration: 0.2, animations: {
+                selector.alpha = 0.0
+                selector.transform = CGAffineTransform(translationX: selector.bounds.width + 16.0, y: 0.0)
+            }, completion: { _ in
+                selector.removeFromSuperview()
+            })
         }
     }
     

@@ -37,6 +37,20 @@ public final class ChatInstrumentSession {
     public init() {
     }
 
+    /// The guitar chord a finger holds on the chord capsule, or nil for the open strings. The capsule sets it, the
+    /// fretboard reads it for every pluck; it is not part of the melody (the notes carry the pitches played).
+    public var heldGuitarChord: GuitarChord? {
+        didSet {
+            if self.heldGuitarChord != oldValue {
+                self.heldGuitarChordPromise.set(self.heldGuitarChord)
+            }
+        }
+    }
+    private let heldGuitarChordPromise = ValuePromise<GuitarChord?>(nil, ignoreRepeated: true)
+    public var heldGuitarChordSignal: Signal<GuitarChord?, NoError> {
+        return self.heldGuitarChordPromise.get()
+    }
+
     /// Whether the melody has used up its time: no more notes can begin.
     public func isFull(at timestamp: Double) -> Bool {
         guard let startTimestamp = self.startTimestamp else {

@@ -16,7 +16,9 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     private let keyboardView: InstrumentTouchView
     private let hapticFeedback = HapticFeedback()
 
-    private var noteTokens: [Int: Int] = [:]
+    /// The note each held key is playing (its session token and pitch), keyed by what the surface reports: a pitch
+    /// for the piano and drums, a string number for the guitar.
+    private var heldNotes: [Int: (token: Int, pitch: Int)] = [:]
 
     public init(context: AccountContext, kind: ChatInstrumentKind, session: ChatInstrumentSession) {
         self.kind = kind
@@ -25,7 +27,13 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         switch kind {
         case .drums:
             self.keyboardView = DrumPadsView()
-        case .piano, .guitar:
+        case .guitar:
+            let guitarView = GuitarView()
+            guitarView.heldChord = { [weak session] in
+                return session?.heldGuitarChord
+            }
+            self.keyboardView = guitarView
+        case .piano:
             self.keyboardView = PianoKeyboardView()
         }
 
@@ -34,11 +42,11 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         self.backgroundColor = .black
         self.view.addSubview(self.keyboardView)
 
-        self.keyboardView.keyDown = { [weak self] pitch in
-            self?.keyDown(pitch: pitch)
+        self.keyboardView.keyDown = { [weak self] key in
+            self?.keyDown(key: key)
         }
-        self.keyboardView.keyUp = { [weak self] pitch in
-            self?.keyUp(pitch: pitch)
+        self.keyboardView.keyUp = { [weak self] key in
+            self?.keyUp(key: key)
         }
     }
 
@@ -53,19 +61,30 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         self.player.deactivate()
     }
 
-    private func keyDown(pitch: Int) {
+    /// The pitch a key plays now: a guitar string sounds the selected chord's note on it, or nothing when muted.
+    private func pitch(key: Int) -> Int? {
+        if let guitarView = self.keyboardView as? GuitarView {
+            return guitarView.soundingPitch(string: key)
+        }
+        return key
+    }
+
+    private func keyDown(key: Int) {
+        guard let pitch = self.pitch(key: key) else {
+            return
+        }
         let timestamp = CACurrentMediaTime()
         guard let token = self.session.noteBegan(pitch: pitch, timestamp: timestamp) else {
             // The melody is full: the key neither sounds nor records, so it is plain that nothing more goes in.
             self.hapticFeedback.error()
             return
         }
-        self.noteTokens[pitch] = token
+        self.heldNotes[key] = (token, pitch)
         self.player.noteOn(pitch: pitch)
     }
 
-    private func keyUp(pitch: Int) {
-        guard let token = self.noteTokens.removeValue(forKey: pitch) else {
+    private func keyUp(key: Int) {
+        guard let (token, pitch) = self.heldNotes.removeValue(forKey: key) else {
             return
         }
         self.session.noteEnded(token: token, timestamp: CACurrentMediaTime())
@@ -80,7 +99,10 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         switch self.kind {
         case .drums:
             keysHeight = panelHeight
-        case .piano, .guitar:
+        case .guitar:
+            // The fretboard runs to the bottom edge, as in the design.
+            keysHeight = panelHeight
+        case .piano:
             keysHeight = max(0.0, panelHeight - bottomInset)
         }
         let keysFrame = CGRect(x: leftInset, y: 0.0, width: width - leftInset - rightInset, height: keysHeight)

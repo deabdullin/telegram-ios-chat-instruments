@@ -19,6 +19,8 @@ swift_library(
         "//submodules/AudioWaveform",
         "//submodules/ChatPresentationInterfaceState",
         "//submodules/TelegramUI/Components/ChatInputNode",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramUI/Components/GlassBackgroundComponent",
     ],
     visibility = [
         "//visibility:public",
