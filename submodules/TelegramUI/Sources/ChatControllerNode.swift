@@ -4156,6 +4156,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if let _ = self.chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState {
             return
         }
+        // An instrument stays up until it is put away (trash, send, leaving the chat): a tap in the history would hide
+        // it and leave the emoji with its sticker suggestions in its place.
+        if case .instrument = self.chatPresentationInterfaceState.inputMode {
+            return
+        }
         
         switch self.chatPresentationInterfaceState.inputMode {
         case .none:
@@ -4194,7 +4199,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if case .instrument(.guitar) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .guitar {
             isGuitar = true
         }
-        let height = min(360.0, max(0.0, bottom - top))
+        let height = min(GuitarChordSelectorView.preferredHeight, max(0.0, bottom - top))
         let width = GuitarChordSelectorView.width
         let frame = CGRect(x: right - width, y: bottom - height, width: width, height: height)
         
@@ -4898,6 +4903,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
             
             if let peer = self.chatPresentationInterfaceState.renderedPeer?.peer as? TelegramUser, peer.botInfo != nil, case .inputButtons = self.chatPresentationInterfaceState.inputMode, self.chatPresentationInterfaceState.keyboardButtonsMessage?.visibleButtonKeyboardMarkup?.flags.contains(.persistent) == true {
+                enableGesture = false
+            }
+            // An instrument panel is not dragged down like a keyboard.
+            if case .instrument = self.chatPresentationInterfaceState.inputMode {
                 enableGesture = false
             }
             

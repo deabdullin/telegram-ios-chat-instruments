@@ -4375,7 +4375,31 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// In this build the instrument's emoji in the field plays as its animation. The text stays the plain emoji (it
     /// is what the draft keeps and what turns the instrument on), so the animation lies over the glyph, and a mask
     /// with a hole hides the glyph itself: a colour emoji ignores the text colour.
+    /// The caret's colour while an instrument hides it; restored once the instrument goes.
+    private var instrumentHiddenCaretColor: UIColor?
+    
+    /// An instrument plays instead of typing: the field keeps focus (the panel needs it) but shows no caret.
+    private func updateInstrumentCaret() {
+        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState else {
+            return
+        }
+        var isInstrument = false
+        if case .instrument = presentationInterfaceState.inputMode {
+            isInstrument = true
+        }
+        if isInstrument {
+            if self.instrumentHiddenCaretColor == nil {
+                self.instrumentHiddenCaretColor = richTextInputNode.inputCaretColor
+                richTextInputNode.inputCaretColor = .clear
+            }
+        } else if let color = self.instrumentHiddenCaretColor {
+            self.instrumentHiddenCaretColor = nil
+            richTextInputNode.inputCaretColor = color
+        }
+    }
+    
     private func updateInstrumentEmoji() {
+        self.updateInstrumentCaret()
         guard let richTextInputNode = self.richTextInputNode, let attributedText = richTextInputNode.attributedText, let kind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)), editorEmojiRect.width > 0.0, editorEmojiRect.height > 0.0 else {
             if let instrumentEmojiAnimationNode = self.instrumentEmojiAnimationNode {
                 self.instrumentEmojiAnimationNode = nil

@@ -15,6 +15,11 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     private let player: InstrumentAudioPlayer
     private let keyboardView: InstrumentTouchView
     private let hapticFeedback = HapticFeedback()
+    /// The chat ends in rounded corners that lie over the instrument: the playing surface reaches `cornerRadius` above
+    /// the panel, under the chat's bottom edge, and a mask shows that strip only in the two corners, where the chat is
+    /// rounded away. In the middle the chat covers it (and takes its touches: the strip is outside the node's bounds).
+    private let surfaceMask = CAShapeLayer()
+    private static let cornerRadius: CGFloat = 32.0
 
     /// The note each held key is playing (its session token and pitch), keyed by what the surface reports: a pitch
     /// for the piano and drums, a string number for the guitar.
@@ -41,6 +46,9 @@ public final class ChatInstrumentInputNode: ChatInputNode {
 
         self.backgroundColor = .black
         self.view.addSubview(self.keyboardView)
+        self.surfaceMask.fillColor = UIColor.white.cgColor
+        self.keyboardView.layer.mask = self.surfaceMask
+        self.keyboardView.topExtension = ChatInstrumentInputNode.cornerRadius
 
         self.keyboardView.keyDown = { [weak self] key in
             self?.keyDown(key: key)
@@ -93,20 +101,37 @@ public final class ChatInstrumentInputNode: ChatInputNode {
 
     override public func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, standardInputHeight: CGFloat, inputHeight: CGFloat, maximumHeight: CGFloat, inputPanelHeight: CGFloat, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState, layoutMetrics: LayoutMetrics, deviceMetrics: DeviceMetrics, isVisible: Bool, isExpanded: Bool) -> (CGFloat, CGFloat) {
         let panelHeight = standardInputHeight
-        // The piano's keys stop above the home indicator, which keeps the panel's black; the drum kit's pads run to
-        // the bottom edge, as in the design.
-        let keysHeight: CGFloat
+        let radius = ChatInstrumentInputNode.cornerRadius
+        // The surface's height below the panel's top edge. The drum kit and the fretboard run to the bottom edge, as in
+        // the design; the piano's keys stop well above it, leaving black under them.
+        let surfaceHeight: CGFloat
         switch self.kind {
-        case .drums:
-            keysHeight = panelHeight
-        case .guitar:
-            // The fretboard runs to the bottom edge, as in the design.
-            keysHeight = panelHeight
+        case .drums, .guitar:
+            surfaceHeight = panelHeight
         case .piano:
-            keysHeight = max(0.0, panelHeight - bottomInset)
+            surfaceHeight = max(0.0, panelHeight - bottomInset - 14.0)
         }
-        let keysFrame = CGRect(x: leftInset, y: 0.0, width: width - leftInset - rightInset, height: keysHeight)
-        transition.updateFrame(view: self.keyboardView, frame: keysFrame)
+        let surfaceWidth = width - leftInset - rightInset
+        let surfaceFrame = CGRect(x: leftInset, y: -radius, width: surfaceWidth, height: surfaceHeight + radius)
+        transition.updateFrame(view: self.keyboardView, frame: surfaceFrame)
+        
+        // Shown: everything below the panel's top edge, plus the two corner wedges above it (between each corner and a
+        // quarter circle of the chat's radius).
+        let maskPath = CGMutablePath()
+        maskPath.addRect(CGRect(x: 0.0, y: radius, width: surfaceWidth, height: max(0.0, surfaceHeight)))
+        let leftWedge = CGMutablePath()
+        leftWedge.move(to: CGPoint(x: 0.0, y: radius))
+        leftWedge.addLine(to: CGPoint(x: 0.0, y: 0.0))
+        leftWedge.addArc(tangent1End: CGPoint(x: 0.0, y: radius), tangent2End: CGPoint(x: radius, y: radius), radius: radius)
+        leftWedge.closeSubpath()
+        maskPath.addPath(leftWedge)
+        let mirror = CGAffineTransform(translationX: surfaceWidth, y: 0.0).scaledBy(x: -1.0, y: 1.0)
+        maskPath.addPath(leftWedge, transform: mirror)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.surfaceMask.frame = CGRect(origin: CGPoint(), size: surfaceFrame.size)
+        self.surfaceMask.path = maskPath
+        CATransaction.commit()
         return (panelHeight, 0.0)
     }
 }

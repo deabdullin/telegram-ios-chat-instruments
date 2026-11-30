@@ -9,6 +9,20 @@ class InstrumentTouchView: UIView {
     var keyDown: ((Int) -> Void)?
     var keyUp: ((Int) -> Void)?
 
+    /// How far the surface reaches above the panel, under the chat's rounded bottom edge. Only its corners show; the
+    /// layout keeps proportions to the area below it (`playArea`), which is what the panel shows.
+    var topExtension: CGFloat = 0.0 {
+        didSet {
+            self.setNeedsLayout()
+        }
+    }
+
+    /// The part of the bounds below `topExtension`.
+    var playArea: CGRect {
+        let bounds = self.bounds
+        return CGRect(x: 0.0, y: self.topExtension, width: bounds.width, height: max(0.0, bounds.height - self.topExtension))
+    }
+
     private var touchPitches: [ObjectIdentifier: Int] = [:]
     private var pitchTouchCounts: [Int: Int] = [:]
 

@@ -153,9 +153,11 @@ final class DrumPadsView: InstrumentTouchView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// A pad's circle, placed by fractions of the play area (what the panel shows); pads near its top run on under
+    /// the chat's rounded edge.
     private func padCircle(_ spec: PadSpec) -> (center: CGPoint, radius: CGFloat) {
-        let size = self.bounds.size
-        return (CGPoint(x: spec.center.x * size.width, y: spec.center.y * size.height), spec.radius * size.width)
+        let area = self.playArea
+        return (CGPoint(x: area.minX + spec.center.x * area.width, y: area.minY + spec.center.y * area.height), spec.radius * area.width)
     }
 
     override func layoutSubviews() {

@@ -197,9 +197,14 @@ final class GuitarView: InstrumentTouchView {
         CATransaction.setDisableActions(true)
         self.fretsLayer.frame = bounds
         let frets = CGMutablePath()
-        let fretSpacing = bounds.height / CGFloat(GuitarView.fretCount)
-        for index in 1 ... GuitarView.fretCount {
-            let y = floor(CGFloat(index) * fretSpacing - fretSpacing * 0.5)
+        // Frets are spaced over the play area; one more sits under the chat's rounded edge, showing in its corners.
+        let area = self.playArea
+        let fretSpacing = area.height / CGFloat(GuitarView.fretCount)
+        for index in 0 ... GuitarView.fretCount {
+            let y = floor(area.minY + CGFloat(index) * fretSpacing - fretSpacing * 0.5)
+            if y < 0.0 {
+                continue
+            }
             frets.move(to: CGPoint(x: 0.0, y: y))
             frets.addLine(to: CGPoint(x: bounds.width, y: y))
         }

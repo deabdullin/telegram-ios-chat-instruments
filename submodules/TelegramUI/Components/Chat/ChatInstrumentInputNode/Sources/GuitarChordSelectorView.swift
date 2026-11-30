@@ -20,7 +20,7 @@ public final class GuitarChordSelectorView: UIView {
             // A transparent fill so the item receives touches across its whole area, not only on the glyphs.
             self.backgroundColor = UIColor(white: 1.0, alpha: 0.001)
             self.label.text = chord.name
-            self.label.font = UIFont.systemFont(ofSize: 20.0, weight: .medium)
+            self.label.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
             self.label.textAlignment = .center
             self.label.transform = CGAffineTransform(rotationAngle: .pi * 0.5)
             self.addSubview(self.label)
@@ -67,8 +67,10 @@ public final class GuitarChordSelectorView: UIView {
     public var heldChordChanged: ((GuitarChord?) -> Void)?
 
     public static let width: CGFloat = 44.0
-    private static let itemLength: CGFloat = 46.0
-    private static let verticalInset: CGFloat = 16.0
+    private static let itemLength: CGFloat = 52.0
+    private static let verticalInset: CGFloat = 8.0
+    /// The capsule shows six chords at a time; the rest scroll.
+    public static let preferredHeight: CGFloat = GuitarChordSelectorView.itemLength * 6.0 + GuitarChordSelectorView.verticalInset * 2.0
 
     override public init(frame: CGRect) {
         super.init(frame: frame)
@@ -133,11 +135,12 @@ public final class GuitarChordSelectorView: UIView {
     private func updateLens(animated: Bool) {
         let textColor = self.isDark ? UIColor.white : UIColor.black
         for itemView in self.itemViews {
-            itemView.label.textColor = itemView === self.heldItem ? UIColor.white : textColor
+            itemView.label.textColor = textColor
         }
         if let heldItem = self.heldItem {
-            self.lensView.frame = heldItem.frame.insetBy(dx: 3.0, dy: 3.0)
-            self.lensView.update(size: self.lensView.bounds.size, cornerRadius: (self.lensView.bounds.width) * 0.5, isDark: self.isDark, tintColor: .init(kind: .custom(style: .default, color: UIColor(red: 0.2, green: 0.55, blue: 1.0, alpha: 0.75))), isInteractive: false, transition: .immediate)
+            // A clear glass lens over the held chord, as the tab bar marks its selected item.
+            self.lensView.frame = heldItem.frame.insetBy(dx: 2.0, dy: 2.0)
+            self.lensView.update(size: self.lensView.bounds.size, cornerRadius: (self.lensView.bounds.width) * 0.5, isDark: self.isDark, tintColor: .init(kind: .clear), isInteractive: true, transition: .immediate)
             self.lensView.alpha = 1.0
         } else if animated {
             UIView.animate(withDuration: 0.18, animations: {
