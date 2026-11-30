@@ -54,6 +54,7 @@ import GlassBackgroundComponent
 import ChatThemeScreen
 import ChatTextInputPanelNode
 import ChatInstrumentInputNode
+import AppBundle
 import ChatInputAccessoryPanel
 import ChatMessageTextBubbleContentNode
 import ChatMessagePollBubbleContentNode
@@ -302,6 +303,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// The melody played into the composer. The chat keeps it, not the instrument panel, so it outlives the panel while
     /// the composer still holds the instrument's emoji.
     let instrumentSession = ChatInstrumentSession()
+    private var isSendingInstrumentMelody = false
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
     
@@ -1020,6 +1022,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         self.textInputPanelNode?.sendMessage = { [weak self] in
+            if let self, self.sendInstrumentMelodyIfNeeded() {
+                return
+            }
             if let self, let controller = self.controller {
                 if case .scheduledMessages = self.chatPresentationInterfaceState.subject, self.chatPresentationInterfaceState.editMessageState == nil {
                     self.controllerInteraction.scheduleCurrentMessage(nil)
@@ -4176,6 +4181,109 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if let firstResponder = self.view.window?.findFirstResponder() {
             firstResponder.resignFirstResponder()
         }
+    }
+    
+    /// Sends the instrument's melody in place of the text when the composer is an instrument: its emoji as the whole
+    /// text, with the panel up or notes played. It goes as two messages, the instrument's animation as a sticker and,
+    /// when anything was played, the melody as a voice message. Returns whether it took the send.
+    private func sendInstrumentMelodyIfNeeded() -> Bool {
+        let state = self.chatPresentationInterfaceState
+        guard let kind = chatInstrumentKind(inputText: state.interfaceState.effectiveInputState.inputText), chatCanUseInstrumentInput(state) else {
+            return false
+        }
+        let notes = self.instrumentSession.notes
+        var isInstrumentMode = false
+        if case .instrument = state.inputMode {
+            isInstrumentMode = true
+        }
+        if !isInstrumentMode && notes.isEmpty {
+            return false
+        }
+        if self.isSendingInstrumentMelody {
+            return true
+        }
+        guard let controller = self.controller else {
+            return true
+        }
+        let send: (Bool) -> Void = { [weak self] postpone in
+            self?.performSendInstrumentMelody(kind: kind, notes: notes, postpone: postpone)
+        }
+        if state.sendPaidMessageStars != nil {
+            controller.presentPaidMessageAlertIfNeeded(count: notes.isEmpty ? 1 : 2, completion: send)
+        } else {
+            send(false)
+        }
+        return true
+    }
+    
+    private func performSendInstrumentMelody(kind: ChatInstrumentKind, notes: [InstrumentNote], postpone: Bool) {
+        guard let bundlePath = getAppBundle().path(forResource: kind.animationName, ofType: "tgs") else {
+            return
+        }
+        // The upload reads the file from a path of its own, as a copy of the bundled animation.
+        let stickerId = Int64.random(in: Int64.min ... Int64.max)
+        let stickerPath = NSTemporaryDirectory() + "\(stickerId).tgs"
+        guard let _ = try? FileManager.default.copyItem(atPath: bundlePath, toPath: stickerPath) else {
+            return
+        }
+        let stickerSize = (try? FileManager.default.attributesOfItem(atPath: stickerPath)[.size] as? Int64) ?? nil
+        let stickerFile = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: stickerId), partialReference: nil, resource: LocalFileReferenceMediaResource(localFilePath: stickerPath, randomId: stickerId), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/x-tgsticker", size: stickerSize, attributes: [
+            .Sticker(displayText: kind.emoji, packReference: nil, maskData: nil),
+            .Animated,
+            .ImageSize(size: PixelDimensions(width: 512, height: 512)),
+            .FileName(fileName: "sticker.tgs")
+        ], alternativeRepresentations: [])
+        
+        let render: Signal<InstrumentMelody?, NoError>
+        if notes.isEmpty {
+            render = .single(nil)
+        } else {
+            render = Signal { subscriber in
+                subscriber.putNext(InstrumentMelodyRenderer.render(notes: notes))
+                subscriber.putCompletion()
+                return EmptyDisposable
+            }
+            |> runOn(Queue.concurrentDefaultQueue())
+        }
+        
+        self.isSendingInstrumentMelody = true
+        let _ = (render
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] melody in
+            guard let self else {
+                return
+            }
+            self.isSendingInstrumentMelody = false
+            
+            let threadId = self.chatLocation.threadId
+            var messages: [EnqueueMessage] = [
+                .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: stickerFile), threadId: threadId, replyToMessageId: self.chatPresentationInterfaceState.interfaceState.replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+            ]
+            if let melody {
+                let voiceId = Int64.random(in: Int64.min ... Int64.max)
+                let voiceResource = LocalFileMediaResource(fileId: voiceId, size: Int64(melody.data.count))
+                self.context.engine.resources.storeResourceData(id: EngineMediaResource.Id(voiceResource.id), data: melody.data)
+                let voiceFile = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: voiceId), partialReference: nil, resource: voiceResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "audio/ogg", size: Int64(melody.data.count), attributes: [
+                    .Audio(isVoice: true, duration: max(1, Int(melody.duration.rounded())), title: nil, performer: nil, waveform: melody.waveform)
+                ], alternativeRepresentations: [])
+                messages.append(.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: voiceFile), threadId: threadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []))
+            }
+            
+            // The composer empties as for any send; the emptied field turns the instrument back into the keyboard
+            // and drops the melody.
+            self.setupSendActionOnViewUpdate({ [weak self] in
+                guard let self, let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
+                    return
+                }
+                self.collapseInput()
+                self.ignoreUpdateHeight = true
+                textInputPanelNode.text = ""
+                self.requestUpdateChatInterfaceState(.immediate, true, { state in
+                    return state.withUpdatedReplyMessageSubject(nil).withUpdatedSendMessageEffect(nil)
+                })
+                self.ignoreUpdateHeight = false
+            }, nil)
+            self.sendMessages(messages, nil, nil, nil, false, postpone)
+        })
     }
     
     func collapseInput() {

@@ -19,6 +19,18 @@ public enum ChatInstrumentKind: Equatable, CaseIterable {
         }
     }
 
+    /// The bundled animation sent as the melody's sticker (`<name>.tgs` in the app bundle).
+    public var animationName: String {
+        switch self {
+        case .piano:
+            return "InstrumentPiano"
+        case .drums:
+            return "InstrumentDrums"
+        case .guitar:
+            return "InstrumentGuitar"
+        }
+    }
+
     /// The instruments that have a panel so far. Typing another instrument's emoji leaves the keyboard alone.
     public static let available: [ChatInstrumentKind] = [.piano]
 }
@@ -77,6 +89,10 @@ public func chatCanUseInstrumentInput(_ state: ChatPresentationInterfaceState) -
         return false
     }
     if case .customChatContents = state.subject {
+        return false
+    }
+    // Scheduled messages send through the scheduler, which takes one composed message, not a sticker and a voice.
+    if case .scheduledMessages = state.subject {
         return false
     }
     guard let peer = state.renderedPeer?.peer else {

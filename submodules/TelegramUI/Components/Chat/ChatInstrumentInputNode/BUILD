@@ -15,6 +15,8 @@ swift_library(
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/AccountContext",
         "//submodules/TelegramAudio",
+        "//submodules/OpusBinding",
+        "//submodules/AudioWaveform",
         "//submodules/ChatPresentationInterfaceState",
         "//submodules/TelegramUI/Components/ChatInputNode",
     ],
