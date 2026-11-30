@@ -31,6 +31,8 @@ public enum ChatInputMode: Equatable {
     case text
     case media(mode: ChatMediaInputMode, expanded: ChatMediaInputExpanded?, focused: Bool)
     case inputButtons(persistent: Bool)
+    /// A music instrument panel in place of the keyboard, while the composer holds just that instrument's emoji.
+    case instrument(ChatInstrumentKind)
 }
 
 public enum ChatTitlePanelContext: Equatable, Comparable {

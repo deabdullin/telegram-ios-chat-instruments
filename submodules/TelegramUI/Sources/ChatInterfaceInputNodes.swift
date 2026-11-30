@@ -44,5 +44,8 @@ func inputNodeForChatPresentationIntefaceState(_ chatPresentationInterfaceState:
         }
     case .none, .text:
         return nil
+    case .instrument:
+        // The instrument panel comes with the next step; until then the mode only hides the keyboard.
+        return nil
     }
 }

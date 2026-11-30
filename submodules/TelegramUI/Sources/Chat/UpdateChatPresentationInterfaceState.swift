@@ -144,6 +144,17 @@ func updateChatPresentationInterfaceStateImpl(
         }
     }
     
+    // An instrument's emoji as the whole text turns the keyboard into that instrument, and anything else turns it
+    // back. Applied to every update, not only typing, so a draft or a paste that leaves just the emoji counts too, as
+    // does the field taking focus with it already there. It runs before the panel state so the panel sees the mode.
+    do {
+        let instrumentKind = chatCanUseInstrumentInput(temporaryChatPresentationInterfaceState) ? chatInstrumentKind(inputText: temporaryChatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) : nil
+        let updatedInputMode = chatInputMode(temporaryChatPresentationInterfaceState.inputMode, applyingInstrumentKind: instrumentKind)
+        if updatedInputMode != temporaryChatPresentationInterfaceState.inputMode {
+            temporaryChatPresentationInterfaceState = temporaryChatPresentationInterfaceState.updatedInputMode({ _ in updatedInputMode })
+        }
+    }
+
     let inputTextPanelState = inputTextPanelStateForChatPresentationInterfaceState(temporaryChatPresentationInterfaceState, context: selfController.context, controller: selfController)
     var updatedChatPresentationInterfaceState = temporaryChatPresentationInterfaceState.updatedInputTextPanelState({ _ in return inputTextPanelState })
     

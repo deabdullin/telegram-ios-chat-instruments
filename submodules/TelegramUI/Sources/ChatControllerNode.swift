@@ -3789,7 +3789,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             } else {
                 return true
             }
-        case .media:
+        case .media, .instrument:
             return true
         default:
             return false
@@ -3810,7 +3810,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         switch state.inputMode {
         case .text:
             return nil
-        case .media:
+        case .media, .instrument:
+            // The field keeps focus and its caret, while an input node takes the keyboard's place.
             return self.emptyInputView
         default:
             return nil

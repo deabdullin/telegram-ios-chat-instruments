@@ -42,6 +42,7 @@ swift_library(
     deps = [
         ":ChatPresentationInterfaceState",
         "//submodules/TelegramCore",
+        "//submodules/TextFormat",
     ],
 )
 

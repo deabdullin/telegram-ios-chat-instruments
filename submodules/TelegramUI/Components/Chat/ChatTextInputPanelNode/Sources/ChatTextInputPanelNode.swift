@@ -5220,7 +5220,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         switch presentationInterfaceState.inputMode {
         case .text:
             break
-        case .media:
+        case .media, .instrument:
             break
         case .inputButtons, .none:
             if self.richTextInputNode?.keyboardInputView == nil {
