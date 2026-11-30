@@ -31,8 +31,19 @@ public enum ChatInstrumentKind: Equatable, CaseIterable {
         }
     }
 
+    /// The pitches the instrument plays, bottom to top of the note strip. Drums use General MIDI drum numbers:
+    /// the kick lowest, the cymbals highest.
+    public var pitchRange: ClosedRange<Int> {
+        switch self {
+        case .piano, .guitar:
+            return 60 ... 71
+        case .drums:
+            return 36 ... 57
+        }
+    }
+
     /// The instruments that have a panel so far. Typing another instrument's emoji leaves the keyboard alone.
-    public static let available: [ChatInstrumentKind] = [.piano]
+    public static let available: [ChatInstrumentKind] = [.piano, .drums]
 }
 
 /// The instrument whose emoji is the composer's whole text: one emoji, with no other characters but surrounding

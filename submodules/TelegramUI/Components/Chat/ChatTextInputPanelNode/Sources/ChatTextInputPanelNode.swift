@@ -4470,7 +4470,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func updateInstrumentStrip() {
-        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, !self.instrumentNotes.isEmpty, let attributedText = richTextInputNode.attributedText, chatInstrumentKind(inputText: attributedText) != nil, let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)) else {
+        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, !self.instrumentNotes.isEmpty, let attributedText = richTextInputNode.attributedText, let instrumentKind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)) else {
             if let instrumentStripView = self.instrumentStripView {
                 self.instrumentStripView = nil
                 instrumentStripView.removeFromSuperview()
@@ -4491,6 +4491,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.instrumentStripView = instrumentStripView
         }
         instrumentStripView.color = presentationInterfaceState.theme.chat.inputPanel.primaryTextColor
+        instrumentStripView.pitchRange = instrumentKind.pitchRange
         let stripHeight: CGFloat = 22.0
         let stripX = emojiRect.maxX + 12.0
         // The strip runs to the pill's end, short of the send button inside it.

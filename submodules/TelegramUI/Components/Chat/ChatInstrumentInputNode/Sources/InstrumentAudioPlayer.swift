@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import SwiftSignalKit
 import TelegramAudio
+import ChatPresentationInterfaceState
 
 /// Plays an instrument live through Telegram's audio session.
 ///
@@ -10,13 +11,15 @@ import TelegramAudio
 /// note sounds worse than a missing one.
 public final class InstrumentAudioPlayer {
     private let audioSession: ManagedAudioSession
+    private let kind: ChatInstrumentKind
     private var sessionDisposable: Disposable?
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
-    private var synth: InstrumentSynth?
+    private var synth: InstrumentVoice?
 
-    public init(audioSession: ManagedAudioSession) {
+    public init(audioSession: ManagedAudioSession, kind: ChatInstrumentKind) {
         self.audioSession = audioSession
+        self.kind = kind
     }
 
     deinit {
@@ -67,7 +70,7 @@ public final class InstrumentAudioPlayer {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
             return
         }
-        let synth = InstrumentSynth(sampleRate: sampleRate)
+        let synth = makeInstrumentVoice(kind: self.kind, sampleRate: sampleRate)
         let sourceNode = AVAudioSourceNode(format: format, renderBlock: { _, _, frameCount, audioBufferList in
             let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard let first = buffers.first, let data = first.mData else {

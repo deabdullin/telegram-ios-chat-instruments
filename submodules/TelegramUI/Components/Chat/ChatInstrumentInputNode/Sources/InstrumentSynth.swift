@@ -9,7 +9,7 @@ import os
 /// Each voice reads two single-cycle wavetables, a bright one (eight partials) and a mellow one (two), and moves from
 /// bright to mellow as the note decays, the way a struck string loses its upper partials first. `noteOn`/`noteOff` may be
 /// called from any thread; they queue events that the next `render` applies.
-public final class InstrumentSynth {
+public final class InstrumentSynth: InstrumentVoice {
     private struct Voice {
         var pitch: Int
         var phaseIncrement: Double
@@ -67,7 +67,7 @@ public final class InstrumentSynth {
         self.sampleRate = sampleRate
     }
 
-    public func noteOn(pitch: Int, velocity: Double = 0.85) {
+    public func noteOn(pitch: Int, velocity: Double) {
         os_unfair_lock_lock(&self.lock)
         self.pendingEvents.append(.on(pitch: pitch, velocity: velocity))
         os_unfair_lock_unlock(&self.lock)

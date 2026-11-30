@@ -13,7 +13,7 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     public let kind: ChatInstrumentKind
     private let session: ChatInstrumentSession
     private let player: InstrumentAudioPlayer
-    private let keyboardView: PianoKeyboardView
+    private let keyboardView: InstrumentTouchView
     private let hapticFeedback = HapticFeedback()
 
     private var noteTokens: [Int: Int] = [:]
@@ -21,8 +21,13 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     public init(context: AccountContext, kind: ChatInstrumentKind, session: ChatInstrumentSession) {
         self.kind = kind
         self.session = session
-        self.player = InstrumentAudioPlayer(audioSession: context.sharedContext.mediaManager.audioSession)
-        self.keyboardView = PianoKeyboardView()
+        self.player = InstrumentAudioPlayer(audioSession: context.sharedContext.mediaManager.audioSession, kind: kind)
+        switch kind {
+        case .drums:
+            self.keyboardView = DrumPadsView()
+        case .piano, .guitar:
+            self.keyboardView = PianoKeyboardView()
+        }
 
         super.init()
 
@@ -69,8 +74,16 @@ public final class ChatInstrumentInputNode: ChatInputNode {
 
     override public func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, standardInputHeight: CGFloat, inputHeight: CGFloat, maximumHeight: CGFloat, inputPanelHeight: CGFloat, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState, layoutMetrics: LayoutMetrics, deviceMetrics: DeviceMetrics, isVisible: Bool, isExpanded: Bool) -> (CGFloat, CGFloat) {
         let panelHeight = standardInputHeight
-        // The keys stop above the home indicator, which keeps the panel's black.
-        let keysFrame = CGRect(x: leftInset, y: 0.0, width: width - leftInset - rightInset, height: max(0.0, panelHeight - bottomInset))
+        // The piano's keys stop above the home indicator, which keeps the panel's black; the drum kit's pads run to
+        // the bottom edge, as in the design.
+        let keysHeight: CGFloat
+        switch self.kind {
+        case .drums:
+            keysHeight = panelHeight
+        case .piano, .guitar:
+            keysHeight = max(0.0, panelHeight - bottomInset)
+        }
+        let keysFrame = CGRect(x: leftInset, y: 0.0, width: width - leftInset - rightInset, height: keysHeight)
         transition.updateFrame(view: self.keyboardView, frame: keysFrame)
         return (panelHeight, 0.0)
     }

@@ -1,22 +1,10 @@
 import Foundation
 import UIKit
-import Display
 
-/// One octave of piano keys, C to B, played with any number of fingers.
-///
-/// A finger sliding across keys plays each key it reaches (a glissando). A key held by two fingers sounds once and
-/// stops when the last of them lifts. The view reports pitches only; sound and recording are the owner's.
-final class PianoKeyboardView: UIView {
-    private struct KeyInfo {
-        let pitch: Int
-        let isBlack: Bool
-    }
-
+/// One octave of piano keys, C to B. Touch handling (multitouch, glissando) is `InstrumentTouchView`'s.
+final class PianoKeyboardView: InstrumentTouchView {
     /// MIDI pitch of the octave's C.
     let basePitch: Int
-
-    var keyDown: ((Int) -> Void)?
-    var keyUp: ((Int) -> Void)?
 
     private static let whiteOffsets: [Int] = [0, 2, 4, 5, 7, 9, 11]
     /// Black keys sit on the boundary after these white keys (C#, D#, F#, G#, A#).
@@ -25,9 +13,6 @@ final class PianoKeyboardView: UIView {
     private var whiteKeyViews: [Int: UIView] = [:]
     private var blackKeyViews: [Int: UIView] = [:]
     private var blackKeyFaceViews: [Int: UIView] = [:]
-
-    private var touchPitches: [ObjectIdentifier: Int] = [:]
-    private var pitchTouchCounts: [Int: Int] = [:]
 
     private let whiteColor = UIColor(white: 0.94, alpha: 1.0)
     private let whitePressedColor = UIColor(white: 0.72, alpha: 1.0)
@@ -41,15 +26,6 @@ final class PianoKeyboardView: UIView {
         super.init(frame: CGRect())
 
         self.backgroundColor = .black
-        self.isMultipleTouchEnabled = true
-        self.isExclusiveTouch = false
-        // A finger sliding across the keys is a glissando: it must neither swipe back out of the chat nor drag the
-        // input down. The keys reach both screen edges, so the edge swipe goes too (`...Now` is the strict opt-out;
-        // the plain flag keeps the edge swipe, and the first key sits in its zone).
-        self.disablesInteractiveTransitionGestureRecognizerNow = {
-            return true
-        }
-        self.disablesInteractiveKeyboardGestureRecognizer = true
 
         for offset in PianoKeyboardView.whiteOffsets {
             let view = UIView()
@@ -76,8 +52,6 @@ final class PianoKeyboardView: UIView {
             self.blackKeyViews[basePitch + offset] = view
             self.blackKeyFaceViews[basePitch + offset] = face
         }
-
-        self.isAccessibilityElement = false
     }
 
     required init?(coder: NSCoder) {
@@ -115,7 +89,7 @@ final class PianoKeyboardView: UIView {
     }
 
     /// The key under a point: black keys lie over the white ones, so they win.
-    private func pitch(at point: CGPoint) -> Int? {
+    override func pitch(at point: CGPoint) -> Int? {
         if point.y < 0.0 || point.y > self.bounds.height || point.x < 0.0 || point.x > self.bounds.width {
             return nil
         }
@@ -128,87 +102,11 @@ final class PianoKeyboardView: UIView {
         return self.basePitch + PianoKeyboardView.whiteOffsets[index]
     }
 
-    private func press(_ pitch: Int) {
-        let count = self.pitchTouchCounts[pitch] ?? 0
-        self.pitchTouchCounts[pitch] = count + 1
-        if count == 0 {
-            self.setHighlighted(true, pitch: pitch)
-            self.keyDown?(pitch)
-        }
-    }
-
-    private func release(_ pitch: Int) {
-        let count = self.pitchTouchCounts[pitch] ?? 0
-        if count <= 1 {
-            self.pitchTouchCounts.removeValue(forKey: pitch)
-            if count == 1 {
-                self.setHighlighted(false, pitch: pitch)
-                self.keyUp?(pitch)
-            }
-        } else {
-            self.pitchTouchCounts[pitch] = count - 1
-        }
-    }
-
-    private func setHighlighted(_ highlighted: Bool, pitch: Int) {
+    override func setHighlighted(_ highlighted: Bool, pitch: Int) {
         if let view = self.whiteKeyViews[pitch] {
             view.backgroundColor = highlighted ? self.whitePressedColor : self.whiteColor
         } else if let face = self.blackKeyFaceViews[pitch] {
             face.backgroundColor = highlighted ? self.blackFacePressedColor : self.blackFaceColor
         }
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
-            if let pitch = self.pitch(at: touch.location(in: self)) {
-                self.touchPitches[ObjectIdentifier(touch)] = pitch
-                self.press(pitch)
-            }
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
-            let id = ObjectIdentifier(touch)
-            let current = self.touchPitches[id]
-            let updated = self.pitch(at: touch.location(in: self))
-            if current == updated {
-                continue
-            }
-            if let current {
-                self.release(current)
-            }
-            if let updated {
-                self.touchPitches[id] = updated
-                self.press(updated)
-            } else {
-                self.touchPitches.removeValue(forKey: id)
-            }
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        self.endTouches(touches)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        self.endTouches(touches)
-    }
-
-    private func endTouches(_ touches: Set<UITouch>) {
-        for touch in touches {
-            if let pitch = self.touchPitches.removeValue(forKey: ObjectIdentifier(touch)) {
-                self.release(pitch)
-            }
-        }
-    }
-
-    /// Lifts every key, as when the panel goes away mid-chord.
-    func releaseAll() {
-        for pitch in Array(self.pitchTouchCounts.keys) {
-            self.pitchTouchCounts[pitch] = 1
-            self.release(pitch)
-        }
-        self.touchPitches.removeAll()
     }
 }

@@ -4239,7 +4239,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             render = .single(nil)
         } else {
             render = Signal { subscriber in
-                subscriber.putNext(InstrumentMelodyRenderer.render(notes: notes))
+                subscriber.putNext(InstrumentMelodyRenderer.render(notes: notes, kind: kind))
                 subscriber.putCompletion()
                 return EmptyDisposable
             }

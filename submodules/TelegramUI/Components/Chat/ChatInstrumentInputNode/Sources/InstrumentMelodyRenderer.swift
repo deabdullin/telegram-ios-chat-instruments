@@ -1,6 +1,7 @@
 import Foundation
 import OpusBinding
 import AudioWaveform
+import ChatPresentationInterfaceState
 
 /// A melody rendered as a voice message: OGG/Opus data, its duration and its waveform, the way the voice recorder
 /// produces them.
@@ -16,12 +17,10 @@ public struct InstrumentMelody {
 /// it. Runs on any thread; a minute of melody takes a moment, so call it off the main thread.
 public enum InstrumentMelodyRenderer {
     public static let sampleRate: Double = 48000.0
-    /// How long the last note rings on after it is released.
-    public static let releaseTail: Double = 0.4
     private static let frameSampleCount = 960
 
     /// The melody's samples, from its first note to the end of its last note's release.
-    public static func renderPCM(notes: [InstrumentNote], sampleRate: Double = InstrumentMelodyRenderer.sampleRate) -> [Int16] {
+    public static func renderPCM(notes: [InstrumentNote], kind: ChatInstrumentKind, sampleRate: Double = InstrumentMelodyRenderer.sampleRate) -> [Int16] {
         if notes.isEmpty {
             return []
         }
@@ -29,7 +28,7 @@ public enum InstrumentMelodyRenderer {
         for note in notes {
             end = max(end, note.start + note.duration)
         }
-        let totalCount = Int(((end + InstrumentMelodyRenderer.releaseTail) * sampleRate).rounded(.up))
+        let totalCount = Int(((end + instrumentReleaseTail(kind: kind)) * sampleRate).rounded(.up))
 
         enum EventKind {
             case on
@@ -53,7 +52,7 @@ public enum InstrumentMelodyRenderer {
             return false
         })
 
-        let synth = InstrumentSynth(sampleRate: sampleRate)
+        let synth = makeInstrumentVoice(kind: kind, sampleRate: sampleRate)
         var floatSamples = [Float](repeating: 0.0, count: totalCount)
         var position = 0
         var eventIndex = 0
@@ -89,8 +88,8 @@ public enum InstrumentMelodyRenderer {
         return result
     }
 
-    public static func render(notes: [InstrumentNote]) -> InstrumentMelody? {
-        let samples = InstrumentMelodyRenderer.renderPCM(notes: notes)
+    public static func render(notes: [InstrumentNote], kind: ChatInstrumentKind) -> InstrumentMelody? {
+        let samples = InstrumentMelodyRenderer.renderPCM(notes: notes, kind: kind)
         if samples.isEmpty {
             return nil
         }
