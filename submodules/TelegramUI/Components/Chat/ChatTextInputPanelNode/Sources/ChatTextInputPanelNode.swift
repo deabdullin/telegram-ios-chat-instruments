@@ -20,6 +20,7 @@ import InvisibleInkDustNode
 import TextInputMenu
 import Pasteboard
 import ChatPresentationInterfaceState
+import ChatInstrumentInputNode
 import ManagedAnimationNode
 import EditableChatTextNode
 import EmojiTextAttachmentView
@@ -1141,6 +1142,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     deinit {
         self.statusDisposable.dispose()
         self.agentSelectionDisposable.dispose()
+        self.instrumentNotesDisposable?.dispose()
         self.agentMenuCooldown.cancel()
         self.tooltipController?.dismiss()
         self.currentEmojiSuggestion?.disposable.dispose()
@@ -4350,9 +4352,70 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private var currentEmojiSuggestion: CurrentEmojiSuggestion?
     private var currentEmojiSuggestionView: ComponentHostView<Empty>?
     
+    private var instrumentNotes: [InstrumentNote] = []
+    private var instrumentNotesDisposable: Disposable?
+    private var instrumentStripView: InstrumentNoteStripView?
+    
+    /// The melody played on the instrument panel, drawn as a strip of notes beside the instrument's emoji while the
+    /// field holds just that emoji.
+    public var instrumentNotesSignal: Signal<[InstrumentNote], NoError>? {
+        didSet {
+            self.instrumentNotesDisposable?.dispose()
+            self.instrumentNotesDisposable = nil
+            if let instrumentNotesSignal = self.instrumentNotesSignal {
+                self.instrumentNotesDisposable = (instrumentNotesSignal
+                |> deliverOnMainQueue).startStrict(next: { [weak self] notes in
+                    guard let self else {
+                        return
+                    }
+                    self.instrumentNotes = notes
+                    self.updateInstrumentStrip()
+                })
+            }
+        }
+    }
+    
+    private func updateInstrumentStrip() {
+        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, !self.instrumentNotes.isEmpty, let attributedText = richTextInputNode.attributedText, chatInstrumentKind(inputText: attributedText) != nil, let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)) else {
+            if let instrumentStripView = self.instrumentStripView {
+                self.instrumentStripView = nil
+                instrumentStripView.removeFromSuperview()
+            }
+            return
+        }
+        // The strip lives in the field's pill, under the text, placed from the emoji's rect (which is in the editor's
+        // space). Not in the editor's own view: that view is not as wide as the pill in every layout pass.
+        let hostView = self.textInputContainerBackgroundView.contentView
+        let emojiRect = richTextInputNode.asNode.view.convert(editorEmojiRect, to: hostView)
+        let instrumentStripView: InstrumentNoteStripView
+        if let current = self.instrumentStripView, current.superview === hostView {
+            instrumentStripView = current
+        } else {
+            self.instrumentStripView?.removeFromSuperview()
+            instrumentStripView = InstrumentNoteStripView()
+            hostView.addSubview(instrumentStripView)
+            self.instrumentStripView = instrumentStripView
+        }
+        instrumentStripView.color = presentationInterfaceState.theme.chat.inputPanel.primaryTextColor
+        let stripHeight: CGFloat = 22.0
+        let stripX = emojiRect.maxX + 12.0
+        // The strip runs to the pill's end, short of the send button inside it.
+        var stripMaxX = hostView.bounds.width - 12.0
+        if !self.sendActionButtons.isHidden && self.sendActionButtons.alpha > 0.0 {
+            let sendButtonsFrame = self.sendActionButtons.view.convert(self.sendActionButtons.view.bounds, to: hostView)
+            if sendButtonsFrame.minX > stripX {
+                stripMaxX = min(stripMaxX, sendButtonsFrame.minX - 8.0)
+            }
+        }
+        instrumentStripView.frame = CGRect(x: stripX, y: floor(emojiRect.midY - stripHeight * 0.5), width: max(0.0, stripMaxX - stripX), height: stripHeight)
+        instrumentStripView.update(notes: self.instrumentNotes)
+    }
+    
     private var dismissedEmojiSuggestionPosition: EmojiSuggestionPosition?
     
     private func updateInputField(textInputFrame: CGRect, transition: ComponentTransition) {
+        self.updateInstrumentStrip()
+        
         guard let richTextInputNode = self.richTextInputNode, let context = self.context else {
             return
         }
