@@ -25,7 +25,9 @@ public final class InstrumentControlButton: UIView {
         self.addSubview(self.backgroundView)
         self.iconView.contentMode = .center
         self.iconView.isUserInteractionEnabled = false
-        self.addSubview(self.iconView)
+        // Inside the glass, so the icon swells and stretches with it under a finger; it takes no touches, so the finger
+        // still lands on the glass.
+        self.backgroundView.contentView.addSubview(self.iconView)
         self.isAccessibilityElement = true
         self.accessibilityTraits = [.button]
         self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped)))
