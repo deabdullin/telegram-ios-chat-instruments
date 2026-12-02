@@ -92,6 +92,53 @@ public final class ChatInstrumentSession {
         return self.heldGuitarChordPromise.get()
     }
 
+    /// Where the piano keyboard is: the index of its leftmost white key, counting from A0 (0) to F5 (30), the last
+    /// position that still shows eight keys up to C6. C4, middle C, is 23. The keyboard sets it when a scroll comes
+    /// to rest, the panel's arrows move it an octave (seven white keys); the last one is remembered.
+    public static let pianoPositionRange: ClosedRange<Int> = 0 ... 30
+    public static let pianoPositionsPerOctave = 7
+    // Renamed when the keyboard came to start at A0, so a position counted from C0 is not read as one from A0.
+    private static let pianoPositionDefaultsKey = "ChatInstrumentPianoPositionFromA0"
+
+    public var pianoPosition: Int = ChatInstrumentSession.loadPianoPosition() {
+        didSet {
+            let clamped = min(max(self.pianoPosition, ChatInstrumentSession.pianoPositionRange.lowerBound), ChatInstrumentSession.pianoPositionRange.upperBound)
+            if clamped != self.pianoPosition {
+                // Assigning inside didSet does not run didSet again.
+                self.pianoPosition = clamped
+            }
+            if self.pianoPosition != oldValue {
+                UserDefaults.standard.set(self.pianoPosition, forKey: ChatInstrumentSession.pianoPositionDefaultsKey)
+                self.pianoPositionPromise.set(self.pianoPosition)
+            }
+        }
+    }
+    private lazy var pianoPositionPromise = ValuePromise<Int>(self.pianoPosition, ignoreRepeated: true)
+    public var pianoPositionSignal: Signal<Int, NoError> {
+        return self.pianoPositionPromise.get()
+    }
+
+    private static func loadPianoPosition() -> Int {
+        guard let value = UserDefaults.standard.object(forKey: ChatInstrumentSession.pianoPositionDefaultsKey) as? Int, ChatInstrumentSession.pianoPositionRange.contains(value) else {
+            return 23
+        }
+        return value
+    }
+
+    /// Whether the piano keyboard scrolls under a finger. Locked (the default), a finger sliding across the keys plays
+    /// them; unlocked, it keeps its key sounding and drags the keyboard instead.
+    public var isPianoScrollUnlocked: Bool = false {
+        didSet {
+            if self.isPianoScrollUnlocked != oldValue {
+                self.pianoScrollUnlockedPromise.set(self.isPianoScrollUnlocked)
+            }
+        }
+    }
+    private let pianoScrollUnlockedPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+    public var pianoScrollUnlockedSignal: Signal<Bool, NoError> {
+        return self.pianoScrollUnlockedPromise.get()
+    }
+
     /// Whether the instrument takes presses now.
     public var isPlayable: Bool {
         switch self.phase {

@@ -60,6 +60,30 @@ public final class InstrumentNoteStripView: UIView {
         self.updatePath()
     }
 
+    /// The pitches the notes span, widened to at least `minimumSpan` semitones around their middle and kept within
+    /// `range`. For an instrument whose reach is too wide to map whole onto the strip's few points of height.
+    public static func fittedPitchRange(notes: [InstrumentNote], within range: ClosedRange<Int>, minimumSpan: Int) -> ClosedRange<Int> {
+        guard let lowest = notes.map({ $0.pitch }).min(), let highest = notes.map({ $0.pitch }).max() else {
+            return range
+        }
+        var lower = lowest
+        var upper = highest
+        if upper - lower < minimumSpan {
+            let missing = minimumSpan - (upper - lower)
+            lower -= missing / 2
+            upper += missing - missing / 2
+        }
+        if lower < range.lowerBound {
+            upper += range.lowerBound - lower
+            lower = range.lowerBound
+        }
+        if upper > range.upperBound {
+            lower -= upper - range.upperBound
+            upper = range.upperBound
+        }
+        return max(lower, range.lowerBound) ... max(min(upper, range.upperBound), max(lower, range.lowerBound))
+    }
+
     /// The bars' frames in the view's bounds, exposed for tests and for anything that needs the strip's extent.
     public static func barFrames(notes: [InstrumentNote], size: CGSize, pointsPerSecond: CGFloat, barHeight: CGFloat, minimumBarWidth: CGFloat, pitchRange: ClosedRange<Int>) -> [CGRect] {
         if notes.isEmpty || size.width <= 0.0 || size.height <= 0.0 {

@@ -36,7 +36,8 @@ public enum ChatInstrumentKind: Equatable, CaseIterable {
     public var pitchRange: ClosedRange<Int> {
         switch self {
         case .piano:
-            return 60 ... 71
+            // A0, a grand piano's lowest key, to C6: the keyboard's whole reach, eight keys of it on screen at a time.
+            return 21 ... 84
         case .guitar:
             return 40 ... 70
         case .drums:

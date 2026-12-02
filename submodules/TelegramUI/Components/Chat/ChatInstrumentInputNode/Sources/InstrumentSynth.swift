@@ -56,7 +56,9 @@ public final class InstrumentSynth: InstrumentVoice {
 
     public let sampleRate: Double
     private let attackTime: Double = 0.004
-    private let releaseDuration: Double = 0.18
+    /// How long a let-go note takes to die away: about a second, as with the sustain pedal lightly down, rather than
+    /// the damper stopping it at once. The voice is dropped after twice this.
+    private let releaseDuration: Double = 1.0
     private let masterGain: Double = 0.28
 
     private var voices: [Voice] = []
@@ -106,7 +108,7 @@ public final class InstrumentSynth: InstrumentVoice {
                 self.voices.removeAll(where: { $0.pitch == pitch })
                 let frequency = InstrumentSynth.frequency(pitch: pitch)
                 // Lower strings ring longer.
-                let decay = max(0.6, min(3.0, 2.2 - Double(pitch - 60) * 0.06))
+                let decay = max(0.9, min(4.5, 3.3 - Double(pitch - 60) * 0.09))
                 self.voices.append(Voice(pitch: pitch, phaseIncrement: frequency / self.sampleRate, phase: 0.0, time: 0.0, releaseTime: nil, gain: velocity, decay: decay))
                 if self.voices.count > 16 {
                     self.voices.removeFirst(self.voices.count - 16)

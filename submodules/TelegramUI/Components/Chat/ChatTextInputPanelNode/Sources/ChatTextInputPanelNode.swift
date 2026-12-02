@@ -4640,7 +4640,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.instrumentStripView = instrumentStripView
         }
         instrumentStripView.color = textColor
-        instrumentStripView.pitchRange = instrumentKind.pitchRange
+        if instrumentKind == .piano {
+            // The piano reaches six octaves: the strip spans the notes played, so a tune in one octave keeps its shape.
+            instrumentStripView.pitchRange = InstrumentNoteStripView.fittedPitchRange(notes: self.instrumentState.notes, within: instrumentKind.pitchRange, minimumSpan: 12)
+        } else {
+            instrumentStripView.pitchRange = instrumentKind.pitchRange
+        }
         let stripHeight: CGFloat = 22.0
         let stripX = leadingMaxX + 12.0
         // The strip runs to the pill's end, short of the send button inside it.

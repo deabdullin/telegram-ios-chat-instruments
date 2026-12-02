@@ -52,6 +52,10 @@ public enum InstrumentMelodyRenderer {
             return false
         })
 
+        if kind == .piano {
+            // The message must sound as the keys did: with the recorded piano, never its stand-in.
+            PianoSampleBank.shared.loadSynchronously()
+        }
         let synth = makeInstrumentVoice(kind: kind, sampleRate: sampleRate)
         var floatSamples = [Float](repeating: 0.0, count: totalCount)
         var position = 0

@@ -23,7 +23,8 @@ public extension InstrumentVoice {
 public func makeInstrumentVoice(kind: ChatInstrumentKind, sampleRate: Double) -> InstrumentVoice {
     switch kind {
     case .piano:
-        return InstrumentSynth(sampleRate: sampleRate)
+        // The recorded grand piano; the synthesized one until its notes are decoded.
+        return PianoSampleVoice(sampleRate: sampleRate) ?? InstrumentSynth(sampleRate: sampleRate)
     case .guitar:
         return GuitarSynth(sampleRate: sampleRate)
     case .drums:
@@ -35,7 +36,7 @@ public func makeInstrumentVoice(kind: ChatInstrumentKind, sampleRate: Double) ->
 public func instrumentReleaseTail(kind: ChatInstrumentKind) -> Double {
     switch kind {
     case .piano:
-        return 0.4
+        return 1.2
     case .guitar:
         return 2.0
     case .drums:

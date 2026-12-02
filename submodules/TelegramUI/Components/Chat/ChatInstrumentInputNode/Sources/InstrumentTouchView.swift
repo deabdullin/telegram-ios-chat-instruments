@@ -26,6 +26,27 @@ class InstrumentTouchView: UIView {
     private var touchPitches: [ObjectIdentifier: Int] = [:]
     private var pitchTouchCounts: [Int: Int] = [:]
 
+    /// Scroll mode: fingers keep the keys they pressed sounding instead of sliding onto the next ones, and the first
+    /// finger to move sideways drags the surface (`scrollChanged` with each step's horizontal travel, then
+    /// `scrollEnded` with the finger's speed in points per second as it lifts). `scrollTouchBegan` comes before any key
+    /// under a new finger is looked up, so a surface still gliding can stop where it is first.
+    var isScrollEnabled: Bool = false {
+        didSet {
+            if !self.isScrollEnabled {
+                self.scrollTouch = nil
+            }
+        }
+    }
+    var scrollTouchBegan: (() -> Void)?
+    var scrollChanged: ((CGFloat) -> Void)?
+    var scrollEnded: ((CGFloat) -> Void)?
+    private var scrollTouch: ObjectIdentifier?
+    private var scrollStartX: [ObjectIdentifier: CGFloat] = [:]
+    private var scrollLastX: CGFloat = 0.0
+    /// Recent (time, x) samples of the scrolling finger, for its speed as it lifts.
+    private var scrollSamples: [(time: Double, x: CGFloat)] = []
+    private static let scrollSlop: CGFloat = 6.0
+
     override init(frame: CGRect) {
         super.init(frame: frame)
 
@@ -77,8 +98,15 @@ class InstrumentTouchView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if self.isScrollEnabled {
+            self.scrollTouchBegan?()
+        }
         for touch in touches {
-            if let pitch = self.pitch(at: touch.location(in: self)) {
+            let location = touch.location(in: self)
+            if self.isScrollEnabled {
+                self.scrollStartX[ObjectIdentifier(touch)] = location.x
+            }
+            if let pitch = self.pitch(at: location) {
                 self.touchPitches[ObjectIdentifier(touch)] = pitch
                 self.press(pitch)
             }
@@ -88,6 +116,27 @@ class InstrumentTouchView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
+            if self.isScrollEnabled {
+                // The finger keeps its key; the first one to move sideways drags the surface.
+                let x = touch.location(in: self).x
+                if self.scrollTouch == nil, let startX = self.scrollStartX[id], abs(x - startX) >= InstrumentTouchView.scrollSlop {
+                    self.scrollTouch = id
+                    self.scrollLastX = startX
+                    self.scrollSamples.removeAll()
+                }
+                if self.scrollTouch == id {
+                    let delta = x - self.scrollLastX
+                    self.scrollLastX = x
+                    self.scrollSamples.append((touch.timestamp, x))
+                    if self.scrollSamples.count > 6 {
+                        self.scrollSamples.removeFirst(self.scrollSamples.count - 6)
+                    }
+                    if delta != 0.0 {
+                        self.scrollChanged?(delta)
+                    }
+                }
+                continue
+            }
             let current = self.touchPitches[id]
             let updated = self.pitch(at: touch.location(in: self))
             if current == updated {
@@ -115,6 +164,18 @@ class InstrumentTouchView: UIView {
 
     private func endTouches(_ touches: Set<UITouch>) {
         for touch in touches {
+            let id = ObjectIdentifier(touch)
+            self.scrollStartX.removeValue(forKey: id)
+            if self.scrollTouch == id {
+                self.scrollTouch = nil
+                var velocity: CGFloat = 0.0
+                // The speed over the last moment of the drag; a finger that stopped before lifting has none.
+                if let last = self.scrollSamples.last, let first = self.scrollSamples.first(where: { last.time - $0.time < 0.1 }), last.time - first.time > 0.005, touch.timestamp - last.time < 0.05 {
+                    velocity = (last.x - first.x) / CGFloat(last.time - first.time)
+                }
+                self.scrollSamples.removeAll()
+                self.scrollEnded?(velocity)
+            }
             if let pitch = self.touchPitches.removeValue(forKey: ObjectIdentifier(touch)) {
                 self.release(pitch)
             }

@@ -31,6 +31,17 @@ public final class InstrumentAudioPlayer {
         if self.sessionDisposable != nil {
             return
         }
+        if self.kind == .piano && !PianoSampleBank.shared.isLoaded {
+            // The engine may start before the recorded notes are in: it plays the synthesized piano meanwhile and
+            // switches over once they are.
+            PianoSampleBank.shared.preload(completion: { [weak self] in
+                guard let self, self.engine != nil, !(self.synth is PianoSampleVoice) else {
+                    return
+                }
+                self.stopEngine()
+                self.startEngine()
+            })
+        }
         self.sessionDisposable = self.audioSession.push(audioSessionType: .play(mixWithOthers: true), activate: { [weak self] _ in
             Queue.mainQueue().async {
                 self?.startEngine()

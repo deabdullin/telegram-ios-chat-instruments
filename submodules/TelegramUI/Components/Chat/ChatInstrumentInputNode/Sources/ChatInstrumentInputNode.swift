@@ -20,6 +20,7 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     /// Dims the instrument while paused or finished, when it takes no presses.
     private let lockOverlay = UIView()
     private var phaseDisposable: Disposable?
+    private var pianoDisposable: Disposable?
     /// The chat ends in rounded corners that lie over the instrument: the playing surface reaches `cornerRadius` above
     /// the panel, under the chat's bottom edge, and a mask shows that strip only in the two corners, where the chat is
     /// rounded away. In the middle the chat covers it (and takes its touches: the strip is outside the node's bounds).
@@ -44,7 +45,13 @@ public final class ChatInstrumentInputNode: ChatInputNode {
             }
             self.keyboardView = guitarView
         case .piano:
-            self.keyboardView = PianoKeyboardView()
+            PianoSampleBank.shared.preload()
+            let pianoView = PianoKeyboardView(position: session.pianoPosition)
+            // A scroll that comes to rest is where the keyboard is now; the arrows start from there.
+            pianoView.positionSettled = { [weak session] position in
+                session?.pianoPosition = position
+            }
+            self.keyboardView = pianoView
         }
 
         super.init()
@@ -67,6 +74,15 @@ public final class ChatInstrumentInputNode: ChatInputNode {
             self?.updateLock(phase: phase)
         })
         
+        if let pianoView = self.keyboardView as? PianoKeyboardView {
+            self.pianoDisposable = (combineLatest(session.pianoPositionSignal, session.pianoScrollUnlockedSignal)
+            |> deliverOnMainQueue).startStrict(next: { [weak pianoView] position, isUnlocked in
+                // An arrow's octave jump; a position the keyboard settled on itself is already where it is.
+                pianoView?.setPosition(position)
+                pianoView?.isScrollEnabled = isUnlocked
+            })
+        }
+
         self.keyboardView.keyDown = { [weak self] key in
             self?.keyDown(key: key)
         }
@@ -77,6 +93,7 @@ public final class ChatInstrumentInputNode: ChatInputNode {
 
     deinit {
         self.phaseDisposable?.dispose()
+        self.pianoDisposable?.dispose()
     }
     
     /// Paused or finished: the instrument is dimmed and ignores touches (no sound, no tick); held keys let go.

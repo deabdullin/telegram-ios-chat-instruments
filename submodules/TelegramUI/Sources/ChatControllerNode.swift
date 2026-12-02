@@ -305,6 +305,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let instrumentSession = ChatInstrumentSession()
     /// The guitar's chord capsule over the chat, beside the fretboard; there only while the guitar panel is.
     private var guitarChordSelector: GuitarChordSelectorView?
+    private var pianoOctavePanel: PianoOctavePanelView?
     /// Pause while recording, the note to go back to playing while paused: over the chat, above the composer's end.
     private var instrumentControlButton: InstrumentControlButton?
     private lazy var instrumentPreviewPlayer = InstrumentPreviewPlayer(audioSession: self.context.sharedContext.mediaManager.audioSession)
@@ -2994,6 +2995,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updateAlpha(node: self.navigateButtons, alpha: isInstrumentControlShown ? 0.0 : 1.0)
         // The capsule always stops above the control button's place, so it never covers it as it comes and goes.
         self.updateGuitarChordSelector(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
+        self.updatePianoOctavePanel(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
         
         if let secondaryInputPanelNode = self.secondaryInputPanelNode, let apparentSecondaryInputPanelFrame = apparentSecondaryInputPanelFrame, !secondaryInputPanelNode.frame.equalTo(apparentSecondaryInputPanelFrame) {
             if immediatelyLayoutSecondaryInputPanelAndAnimateAppearance {
@@ -4355,6 +4357,48 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 selector.transform = CGAffineTransform(translationX: selector.bounds.width + 16.0, y: 0.0)
             }, completion: { _ in
                 selector.removeFromSuperview()
+            })
+        }
+    }
+    
+    /// Shows the piano's octave panel while the piano panel is up, where the guitar keeps its chord capsule, and takes it
+    /// away with the panel or once the piano is locked (paused or finished).
+    private func updatePianoOctavePanel(bottom: CGFloat, right: CGFloat, top: CGFloat, transition: ContainedViewLayoutTransition) {
+        var isPiano = false
+        if case .instrument(.piano) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .piano, self.instrumentSession.isPlayable {
+            isPiano = true
+        }
+        let height = min(PianoOctavePanelView.preferredHeight, max(0.0, bottom - top))
+        let width = PianoOctavePanelView.width
+        // Midway between the chat's top and the control button's place.
+        let frame = CGRect(x: right - width, y: floor(top + (bottom - top - height) * 0.5), width: width, height: height)
+        let isDark = self.chatPresentationInterfaceState.theme.overallDarkAppearance
+
+        if isPiano && height >= 100.0 {
+            if let panel = self.pianoOctavePanel {
+                transition.updateFrame(view: panel, frame: frame)
+                panel.update(size: frame.size, isDark: isDark, transition: ComponentTransition(transition))
+            } else {
+                let panel = PianoOctavePanelView(session: self.instrumentSession)
+                self.contentContainerNode.contentNode.view.addSubview(panel)
+                self.pianoOctavePanel = panel
+                panel.frame = frame
+                panel.update(size: frame.size, isDark: isDark, transition: .immediate)
+                panel.alpha = 0.0
+                panel.transform = CGAffineTransform(translationX: width + 16.0, y: 0.0)
+                UIView.animate(withDuration: 0.3, delay: 0.0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
+                    panel.alpha = 1.0
+                    panel.transform = .identity
+                })
+            }
+        } else if let panel = self.pianoOctavePanel {
+            self.pianoOctavePanel = nil
+            panel.isUserInteractionEnabled = false
+            UIView.animate(withDuration: 0.2, animations: {
+                panel.alpha = 0.0
+                panel.transform = CGAffineTransform(translationX: panel.bounds.width + 16.0, y: 0.0)
+            }, completion: { _ in
+                panel.removeFromSuperview()
             })
         }
     }

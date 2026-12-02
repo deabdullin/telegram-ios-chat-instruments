@@ -21,6 +21,7 @@ swift_library(
         "//submodules/TelegramUI/Components/ChatInputNode",
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
+        "//submodules/AppBundle",
     ],
     visibility = [
         "//visibility:public",
