@@ -12,6 +12,7 @@ public enum ChatTextInputAccessoryItem: Equatable {
         case scheduledMessages
         case gift
         case suggestPost
+        case instrument
     }
     
     public enum InputMode: Hashable {
@@ -29,6 +30,8 @@ public enum ChatTextInputAccessoryItem: Equatable {
     case scheduledMessages
     case gift
     case suggestPost
+    /// Brings back the instrument the user put away for the keyboard, while its emoji is still the composer's text.
+    case instrument
     
     public var key: Key {
         switch self {
@@ -48,6 +51,8 @@ public enum ChatTextInputAccessoryItem: Equatable {
             return .gift
         case .suggestPost:
             return .suggestPost
+        case .instrument:
+            return .instrument
         }
     }
 }

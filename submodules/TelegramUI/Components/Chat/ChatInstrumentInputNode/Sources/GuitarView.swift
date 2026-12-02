@@ -244,8 +244,9 @@ final class GuitarView: InstrumentTouchView {
     }
 
     override func setHighlighted(_ highlighted: Bool, pitch: Int) {
-        // A string vibrates when plucked and rings on after the finger leaves; a muted string does not move.
-        guard highlighted, pitch >= 0, pitch < self.stringViews.count, self.soundingPitch(string: pitch) != nil else {
+        // A string vibrates when plucked and rings on after the finger leaves; one the held chord mutes shakes too, it
+        // only stays silent.
+        guard highlighted, pitch >= 0, pitch < self.stringViews.count else {
             return
         }
         self.stringViews[pitch].pluck(at: CACurrentMediaTime())

@@ -6,6 +6,7 @@ import AsyncDisplayKit
 import AccountContext
 import ChatPresentationInterfaceState
 import ChatInputNode
+import SwiftSignalKit
 
 /// The instrument panel shown in the keyboard's place while the composer holds an instrument's emoji
 /// (`ChatInputMode.instrument`). It plays what is pressed and records it into the chat's `ChatInstrumentSession`.
@@ -14,7 +15,11 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     private let session: ChatInstrumentSession
     private let player: InstrumentAudioPlayer
     private let keyboardView: InstrumentTouchView
-    private let hapticFeedback = HapticFeedback()
+    /// A light tick on every press that plays.
+    private let pressFeedback = UIImpactFeedbackGenerator(style: .light)
+    /// Dims the instrument while paused or finished, when it takes no presses.
+    private let lockOverlay = UIView()
+    private var phaseDisposable: Disposable?
     /// The chat ends in rounded corners that lie over the instrument: the playing surface reaches `cornerRadius` above
     /// the panel, under the chat's bottom edge, and a mask shows that strip only in the two corners, where the chat is
     /// rounded away. In the middle the chat covers it (and takes its touches: the strip is outside the node's bounds).
@@ -50,6 +55,18 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         self.keyboardView.layer.mask = self.surfaceMask
         self.keyboardView.topExtension = ChatInstrumentInputNode.cornerRadius
 
+        self.lockOverlay.backgroundColor = UIColor(white: 0.0, alpha: 0.5)
+        self.lockOverlay.isUserInteractionEnabled = false
+        self.lockOverlay.alpha = 0.0
+        self.keyboardView.addSubview(self.lockOverlay)
+        
+        self.phaseDisposable = (session.stateSignal
+        |> map { $0.phase }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] phase in
+            self?.updateLock(phase: phase)
+        })
+        
         self.keyboardView.keyDown = { [weak self] key in
             self?.keyDown(key: key)
         }
@@ -58,6 +75,23 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         }
     }
 
+    deinit {
+        self.phaseDisposable?.dispose()
+    }
+    
+    /// Paused or finished: the instrument is dimmed and ignores touches (no sound, no tick); held keys let go.
+    private func updateLock(phase: ChatInstrumentSession.Phase) {
+        let isLocked = phase == .paused || phase == .finished
+        if isLocked {
+            self.keyboardView.releaseAll()
+        }
+        self.keyboardView.isUserInteractionEnabled = !isLocked
+        self.keyboardView.bringSubviewToFront(self.lockOverlay)
+        UIView.animate(withDuration: 0.2, animations: {
+            self.lockOverlay.alpha = isLocked ? 1.0 : 0.0
+        })
+    }
+    
     override public func didEnterHierarchy() {
         super.didEnterHierarchy()
         self.player.activate()
@@ -78,13 +112,17 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     }
 
     private func keyDown(key: Int) {
+        guard self.session.isPlayable else {
+            return
+        }
+        self.pressFeedback.impactOccurred(intensity: 0.6)
+        self.pressFeedback.prepare()
+        // A guitar string the held chord mutes still shakes, but sounds and records nothing.
         guard let pitch = self.pitch(key: key) else {
             return
         }
         let timestamp = CACurrentMediaTime()
         guard let token = self.session.noteBegan(pitch: pitch, timestamp: timestamp) else {
-            // The melody is full: the key neither sounds nor records, so it is plain that nothing more goes in.
-            self.hapticFeedback.error()
             return
         }
         self.heldNotes[key] = (token, pitch)
@@ -114,6 +152,7 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         let surfaceWidth = width - leftInset - rightInset
         let surfaceFrame = CGRect(x: leftInset, y: -radius, width: surfaceWidth, height: surfaceHeight + radius)
         transition.updateFrame(view: self.keyboardView, frame: surfaceFrame)
+        transition.updateFrame(view: self.lockOverlay, frame: CGRect(origin: CGPoint(), size: surfaceFrame.size))
         
         // Shown: everything below the panel's top edge, plus the two corner wedges above it (between each corner and a
         // quarter circle of the chat's radius).

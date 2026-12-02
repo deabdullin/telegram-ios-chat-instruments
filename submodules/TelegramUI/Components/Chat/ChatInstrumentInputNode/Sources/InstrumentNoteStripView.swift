@@ -8,6 +8,10 @@ import UIKit
 /// fit, so it always shows from its first note to its last.
 public final class InstrumentNoteStripView: UIView {
     private let shapeLayer = CAShapeLayer()
+    /// The notes not yet heard while the melody plays back, drawn faded.
+    private let upcomingLayer = CAShapeLayer()
+    /// Seconds into the melody the playback has reached; notes beginning after it are faded. Nil draws all notes alike.
+    private var playhead: Double?
 
     public var pointsPerSecond: CGFloat = 36.0
     public var barHeight: CGFloat = 3.0
@@ -20,6 +24,7 @@ public final class InstrumentNoteStripView: UIView {
     public var color: UIColor = .black {
         didSet {
             self.shapeLayer.fillColor = self.color.cgColor
+            self.upcomingLayer.fillColor = self.color.withAlphaComponent(0.3).cgColor
         }
     }
 
@@ -29,18 +34,21 @@ public final class InstrumentNoteStripView: UIView {
         self.isUserInteractionEnabled = false
         self.isAccessibilityElement = false
         self.shapeLayer.fillColor = self.color.cgColor
+        self.upcomingLayer.fillColor = self.color.withAlphaComponent(0.3).cgColor
         self.layer.addSublayer(self.shapeLayer)
+        self.layer.addSublayer(self.upcomingLayer)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public func update(notes: [InstrumentNote]) {
-        if self.notes == notes {
+    public func update(notes: [InstrumentNote], playhead: Double? = nil) {
+        if self.notes == notes && self.playhead == playhead {
             return
         }
         self.notes = notes
+        self.playhead = playhead
         self.updatePath()
     }
 
@@ -48,6 +56,7 @@ public final class InstrumentNoteStripView: UIView {
         super.layoutSubviews()
 
         self.shapeLayer.frame = self.bounds
+        self.upcomingLayer.frame = self.bounds
         self.updatePath()
     }
 
@@ -82,13 +91,21 @@ public final class InstrumentNoteStripView: UIView {
 
     private func updatePath() {
         let frames = InstrumentNoteStripView.barFrames(notes: self.notes, size: self.bounds.size, pointsPerSecond: self.pointsPerSecond, barHeight: self.barHeight, minimumBarWidth: self.minimumBarWidth, pitchRange: self.pitchRange)
-        let path = CGMutablePath()
-        for frame in frames where frame.width > 0.0 {
-            path.addRoundedRect(in: frame, cornerWidth: min(frame.height, frame.width) * 0.5, cornerHeight: frame.height * 0.5)
+        let heard = CGMutablePath()
+        let upcoming = CGMutablePath()
+        for (index, frame) in frames.enumerated() where frame.width > 0.0 {
+            let isUpcoming: Bool
+            if let playhead = self.playhead, index < self.notes.count {
+                isUpcoming = self.notes[index].start > playhead
+            } else {
+                isUpcoming = false
+            }
+            (isUpcoming ? upcoming : heard).addRoundedRect(in: frame, cornerWidth: min(frame.height, frame.width) * 0.5, cornerHeight: frame.height * 0.5)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.shapeLayer.path = path
+        self.shapeLayer.path = heard
+        self.upcomingLayer.path = upcoming
         CATransaction.commit()
     }
 }

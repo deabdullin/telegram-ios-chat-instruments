@@ -148,7 +148,17 @@ func updateChatPresentationInterfaceStateImpl(
     // back. Applied to every update, not only typing, so a draft or a paste that leaves just the emoji counts too, as
     // does the field taking focus with it already there. It runs before the panel state so the panel sees the mode.
     do {
-        let instrumentKind = chatCanUseInstrumentInput(temporaryChatPresentationInterfaceState) ? chatInstrumentKind(inputText: temporaryChatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) : nil
+        let instrumentSession = selfController.chatDisplayNode.instrumentSession
+        let textInstrumentKind = chatInstrumentKind(inputText: temporaryChatPresentationInterfaceState.interfaceState.effectiveInputState.inputText)
+        // The user put the instrument away for the keyboard (its keyboard button): leave the keyboard until they bring
+        // the instrument back, or the emoji goes.
+        if case .instrument = selfController.presentationInterfaceState.inputMode, case .text = temporaryChatPresentationInterfaceState.inputMode, textInstrumentKind != nil {
+            instrumentSession.isDismissedToKeyboard = true
+        }
+        if textInstrumentKind == nil {
+            instrumentSession.isDismissedToKeyboard = false
+        }
+        let instrumentKind = (chatCanUseInstrumentInput(temporaryChatPresentationInterfaceState) && !instrumentSession.isDismissedToKeyboard) ? textInstrumentKind : nil
         let updatedInputMode = chatInputMode(temporaryChatPresentationInterfaceState.inputMode, applyingInstrumentKind: instrumentKind)
         if updatedInputMode != temporaryChatPresentationInterfaceState.inputMode {
             temporaryChatPresentationInterfaceState = temporaryChatPresentationInterfaceState.updatedInputMode({ _ in updatedInputMode })

@@ -1144,7 +1144,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     deinit {
         self.statusDisposable.dispose()
         self.agentSelectionDisposable.dispose()
-        self.instrumentNotesDisposable?.dispose()
+        self.instrumentStateDisposable?.dispose()
+        self.instrumentPreviewDisposable?.dispose()
         self.agentMenuCooldown.cancel()
         self.tooltipController?.dismiss()
         self.currentEmojiSuggestion?.disposable.dispose()
@@ -1869,7 +1870,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 }
             }
             hadMediaDraft = interfaceState.interfaceState.mediaDraftState != nil
-            if case .instrument = interfaceState.inputMode {
+            if case .instrument = interfaceState.inputMode, self.instrumentState.phase != .ready {
                 wasInstrument = true
             }
         }
@@ -1893,9 +1894,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         hasMediaDraft = interfaceState.interfaceState.mediaDraftState != nil
-        // While an instrument plays, the attachment button is its trash: it clears the emoji and the melody.
+        // Once an instrument has something played, the attachment button is its trash: it clears the melody.
         var isInstrument = false
-        if case .instrument = interfaceState.inputMode {
+        if case .instrument = interfaceState.inputMode, self.instrumentState.phase != .ready {
             isInstrument = true
         }
         
@@ -4364,9 +4365,94 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private var currentEmojiSuggestion: CurrentEmojiSuggestion?
     private var currentEmojiSuggestionView: ComponentHostView<Empty>?
     
-    private var instrumentNotes: [InstrumentNote] = []
-    private var instrumentNotesDisposable: Disposable?
+    private var instrumentState = ChatInstrumentSession.State(phase: .ready, notes: [], remainingSeconds: Int(ChatInstrumentSession.maxDuration))
+    private var instrumentStateDisposable: Disposable?
+    private var instrumentPreviewState = InstrumentPreviewPlayer.State(isPlaying: false, position: nil)
+    private var instrumentPreviewDisposable: Disposable?
     private var instrumentStripView: InstrumentNoteStripView?
+    private var instrumentStatusView: InstrumentFieldStatusView?
+    
+    /// Plays or pauses listening to the melody (the field's play button when paused or finished).
+    public var instrumentTogglePreview: (() -> Void)?
+    /// Forgets the melody and goes back to a fresh instrument (the trash, once something was played).
+    public var instrumentReset: (() -> Void)?
+    /// Brings the instrument back after the user switched to the keyboard (the note button).
+    public var instrumentReturn: (() -> Void)?
+    
+    /// Whether the composer is an instrument that has something played: the trash and the status replace the
+    /// attachment button and the emoji.
+    private var isInstrumentWithMelody: Bool {
+        guard let presentationInterfaceState = self.presentationInterfaceState, case .instrument = presentationInterfaceState.inputMode else {
+            return false
+        }
+        return self.instrumentState.phase != .ready
+    }
+    
+    public var instrumentStateSignal: Signal<ChatInstrumentSession.State, NoError>? {
+        didSet {
+            self.instrumentStateDisposable?.dispose()
+            self.instrumentStateDisposable = nil
+            if let instrumentStateSignal = self.instrumentStateSignal {
+                self.instrumentStateDisposable = (instrumentStateSignal
+                |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+                    guard let self else {
+                        return
+                    }
+                    let phaseChanged = self.instrumentState.phase != state.phase
+                    self.instrumentState = state
+                    self.updateInstrumentStrip()
+                    self.updateInstrumentEmoji()
+                    if phaseChanged {
+                        self.updateInstrumentChrome()
+                    }
+                })
+            }
+        }
+    }
+    
+    public var instrumentPreviewStateSignal: Signal<InstrumentPreviewPlayer.State, NoError>? {
+        didSet {
+            self.instrumentPreviewDisposable?.dispose()
+            self.instrumentPreviewDisposable = nil
+            if let instrumentPreviewStateSignal = self.instrumentPreviewStateSignal {
+                self.instrumentPreviewDisposable = (instrumentPreviewStateSignal
+                |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+                    guard let self else {
+                        return
+                    }
+                    self.instrumentPreviewState = state
+                    self.updateInstrumentStrip()
+                })
+            }
+        }
+    }
+    
+    /// The attachment button's icon and the field's keyboard button follow the instrument's phase.
+    private func updateInstrumentChrome() {
+        guard let presentationInterfaceState = self.presentationInterfaceState else {
+            return
+        }
+        let theme = presentationInterfaceState.theme
+        if self.isInstrumentWithMelody {
+            self.attachmentButtonIcon.image = UIImage(bundleImageName: "Chat/Context Menu/Delete")?.withRenderingMode(.alwaysTemplate)
+            self.attachmentButton.accessibilityLabel = presentationInterfaceState.strings.Common_Delete
+        } else if presentationInterfaceState.interfaceState.mediaDraftState == nil && self.customLeftAction == nil {
+            self.attachmentButtonIcon.image = PresentationResourcesChat.chatInputPanelAttachmentButtonImage(theme)
+            self.attachmentButton.accessibilityLabel = presentationInterfaceState.strings.VoiceOver_AttachMedia
+        }
+        self.attachmentButtonIcon.tintColor = theme.chat.inputPanel.panelControlColor
+        var isInstrument = false
+        if case .instrument = presentationInterfaceState.inputMode {
+            isInstrument = true
+        }
+        for (item, button) in self.accessoryItemButtons {
+            if isInstrument, case .input(_, .keyboard) = item {
+                button.isHidden = self.isInstrumentWithMelody
+            } else {
+                button.isHidden = false
+            }
+        }
+    }
     private var instrumentEmojiAnimationNode: DefaultAnimatedStickerNodeImpl?
     private var instrumentEmojiAnimationKind: ChatInstrumentKind?
     private var instrumentEmojiMaskLayer: CAShapeLayer?
@@ -4472,39 +4558,78 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         animationNode.frame = animationFrame
         animationNode.updateLayout(size: animationFrame.size)
+        // Once something was played the status (dot and seconds, or the play button) takes the emoji's place.
+        animationNode.view.isHidden = self.isInstrumentWithMelody
     }
     
-    /// The melody played on the instrument panel, drawn as a strip of notes beside the instrument's emoji while the
-    /// field holds just that emoji.
-    public var instrumentNotesSignal: Signal<[InstrumentNote], NoError>? {
-        didSet {
-            self.instrumentNotesDisposable?.dispose()
-            self.instrumentNotesDisposable = nil
-            if let instrumentNotesSignal = self.instrumentNotesSignal {
-                self.instrumentNotesDisposable = (instrumentNotesSignal
-                |> deliverOnMainQueue).startStrict(next: { [weak self] notes in
-                    guard let self else {
-                        return
-                    }
-                    self.instrumentNotes = notes
-                    self.updateInstrumentStrip()
-                })
-            }
+    private func removeInstrumentStatusView() {
+        if let instrumentStatusView = self.instrumentStatusView {
+            self.instrumentStatusView = nil
+            instrumentStatusView.removeFromSuperview()
         }
     }
     
+    /// The strip of notes beside the instrument's emoji, and once something was played the status before it (the
+    /// recording's blinking dot and seconds left, or the play button), in the emoji's place.
     private func updateInstrumentStrip() {
-        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, !self.instrumentNotes.isEmpty, let attributedText = richTextInputNode.attributedText, let instrumentKind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)) else {
+        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, let attributedText = richTextInputNode.attributedText, let instrumentKind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)) else {
             if let instrumentStripView = self.instrumentStripView {
                 self.instrumentStripView = nil
                 instrumentStripView.removeFromSuperview()
             }
+            self.removeInstrumentStatusView()
             return
         }
         // The strip lives in the field's pill, under the text, placed from the emoji's rect (which is in the editor's
         // space). Not in the editor's own view: that view is not as wide as the pill in every layout pass.
         let hostView = self.textInputContainerBackgroundView.contentView
         let emojiRect = richTextInputNode.asNode.view.convert(editorEmojiRect, to: hostView)
+        let textColor = presentationInterfaceState.theme.chat.inputPanel.primaryTextColor
+        
+        var leadingMaxX = emojiRect.maxX
+        var isInstrument = false
+        if case .instrument = presentationInterfaceState.inputMode {
+            isInstrument = true
+        }
+        if isInstrument && self.instrumentState.phase != .ready {
+            let mode: InstrumentFieldStatusView.Mode
+            switch self.instrumentState.phase {
+            case .recording:
+                mode = .recording(remainingSeconds: self.instrumentState.remainingSeconds)
+            case .ready, .paused, .finished:
+                mode = .preview(isPlaying: self.instrumentPreviewState.isPlaying)
+            }
+            // Over the panel itself, not in the pill: the editor lies over the pill and would take the button's taps.
+            let statusView: InstrumentFieldStatusView
+            if let current = self.instrumentStatusView {
+                statusView = current
+            } else {
+                statusView = InstrumentFieldStatusView()
+                statusView.togglePreview = { [weak self] in
+                    self?.instrumentTogglePreview?()
+                }
+                self.view.addSubview(statusView)
+                self.instrumentStatusView = statusView
+            }
+            statusView.textColor = textColor
+            let width = statusView.update(mode: mode)
+            // In the pill's leading corner, as far from its left edge as from its top and bottom.
+            let statusSize = InstrumentFieldStatusView.playButtonSize
+            let statusInset = floor((hostView.bounds.height - statusSize) * 0.5)
+            let rectInPanel = hostView.convert(CGRect(x: statusInset, y: statusInset, width: width, height: statusSize), to: self.view)
+            statusView.frame = rectInPanel
+            leadingMaxX = statusInset + width
+        } else {
+            self.removeInstrumentStatusView()
+        }
+        
+        if self.instrumentState.notes.isEmpty {
+            if let instrumentStripView = self.instrumentStripView {
+                self.instrumentStripView = nil
+                instrumentStripView.removeFromSuperview()
+            }
+            return
+        }
         let instrumentStripView: InstrumentNoteStripView
         if let current = self.instrumentStripView, current.superview === hostView {
             instrumentStripView = current
@@ -4514,10 +4639,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             hostView.addSubview(instrumentStripView)
             self.instrumentStripView = instrumentStripView
         }
-        instrumentStripView.color = presentationInterfaceState.theme.chat.inputPanel.primaryTextColor
+        instrumentStripView.color = textColor
         instrumentStripView.pitchRange = instrumentKind.pitchRange
         let stripHeight: CGFloat = 22.0
-        let stripX = emojiRect.maxX + 12.0
+        let stripX = leadingMaxX + 12.0
         // The strip runs to the pill's end, short of the send button inside it.
         var stripMaxX = hostView.bounds.width - 12.0
         if !self.sendActionButtons.isHidden && self.sendActionButtons.alpha > 0.0 {
@@ -4527,7 +4652,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         instrumentStripView.frame = CGRect(x: stripX, y: floor(emojiRect.midY - stripHeight * 0.5), width: max(0.0, stripMaxX - stripX), height: stripHeight)
-        instrumentStripView.update(notes: self.instrumentNotes)
+        let playhead = (self.instrumentState.phase == .paused || self.instrumentState.phase == .finished) ? self.instrumentPreviewState.position : nil
+        instrumentStripView.update(notes: self.instrumentState.notes, playhead: playhead)
     }
     
     private var dismissedEmojiSuggestionPosition: EmojiSuggestionPosition?
@@ -4535,6 +4661,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private func updateInputField(textInputFrame: CGRect, transition: ComponentTransition) {
         self.updateInstrumentStrip()
         self.updateInstrumentEmoji()
+        self.updateInstrumentChrome()
         
         guard let richTextInputNode = self.richTextInputNode, let context = self.context else {
             return
@@ -6522,11 +6649,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc func attachmentButtonPressed() {
-        if let presentationInterfaceState = self.presentationInterfaceState, case .instrument = presentationInterfaceState.inputMode {
-            // The instrument's trash: the field empties, which also drops the melody, and the keyboard comes back.
-            self.interfaceInteraction?.updateTextInputStateAndMode { _, _ in
-                return (ChatTextInputState(), .text)
-            }
+        if self.isInstrumentWithMelody {
+            // The instrument's trash: the melody goes, the emoji and a fresh instrument stay.
+            self.instrumentReset?()
+        } else if let presentationInterfaceState = self.presentationInterfaceState, case .instrument = presentationInterfaceState.inputMode {
+            // Attaching puts the instrument away; the emoji stays, so the instrument comes back with the field.
+            self.interfaceInteraction?.updateInputModeAndDismissedButtonKeyboardMessageId({ state in
+                return (.none, state.interfaceState.messageActionsState.closedButtonKeyboardMessageId)
+            })
+            self.displayAttachmentMenu()
         } else if let presentationInterfaceState = self.presentationInterfaceState, presentationInterfaceState.interfaceState.mediaDraftState != nil {
             self.viewOnce = false
             self.audioRecordingRemoveAnimationState = .previewToAttachButton
@@ -6655,6 +6786,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     self.interfaceInteraction?.openPremiumGift()
                 case .suggestPost:
                     self.interfaceInteraction?.openSuggestPost(nil, .default)
+                case .instrument:
+                    self.instrumentReturn?()
                 }
                 break
             }

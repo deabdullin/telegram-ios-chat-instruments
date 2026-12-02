@@ -159,8 +159,8 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
         case .inputButtons:
             return ChatTextInputPanelState(accessoryItems: [.botInput(isEnabled: true, inputMode: .keyboard)], contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
         case .instrument:
-            // The field holds just the instrument's emoji and its note strip: no sticker or keyboard buttons.
-            return ChatTextInputPanelState(accessoryItems: [], contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
+            // The keyboard button puts the instrument away (the panel hides it once something was played).
+            return ChatTextInputPanelState(accessoryItems: [.input(isEnabled: true, inputMode: .keyboard)], contextPlaceholder: contextPlaceholder, mediaRecordingState: chatPresentationInterfaceState.inputTextPanelState.mediaRecordingState)
         case .none, .text:
             if let _ = chatPresentationInterfaceState.interfaceState.editMessage {
                 accessoryItems.append(.input(isEnabled: true, inputMode: .emoji))
@@ -254,6 +254,11 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
                 
                 if isTextEmpty && chatPresentationInterfaceState.hasBots && chatPresentationInterfaceState.hasBotCommands && !hasForward {
                     accessoryItems.append(.commands)
+                }
+                
+                // The instrument put away for the keyboard comes back from a note button beside the emoji button.
+                if controller.chatDisplayNode.instrumentSession.isDismissedToKeyboard, chatInstrumentKind(inputText: chatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) != nil, chatCanUseInstrumentInput(chatPresentationInterfaceState) {
+                    accessoryItems.append(.instrument)
                 }
                 
                 if !canSendTextMessages {

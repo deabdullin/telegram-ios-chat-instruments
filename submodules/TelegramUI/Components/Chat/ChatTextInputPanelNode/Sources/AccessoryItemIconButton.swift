@@ -161,6 +161,9 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
                 }
             case .suggestPost:
                 return (PresentationResourcesChat.chatInputTextFieldSuggestPostImage(theme), nil, strings.VoiceOver_SuggestPost, 1.0, UIEdgeInsets())
+            case .instrument:
+                let configuration = UIImage.SymbolConfiguration(pointSize: 20.0, weight: .regular)
+                return (UIImage(systemName: "music.note", withConfiguration: configuration)?.withRenderingMode(.alwaysTemplate), nil, "Instrument", 1.0, UIEdgeInsets())
             case let .messageAutoremoveTimeout(timeout):
                 if let timeout = timeout {
                     return (nil, shortTimeIntervalString(strings: strings, value: timeout), strings.VoiceOver_SelfDestructTimerOn(timeIntervalString(strings: strings, value: timeout)).string, 1.0, UIEdgeInsets())
@@ -176,7 +179,7 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
     
     private static func calculateWidth(item: ChatTextInputAccessoryItem, image: UIImage?, text: String?, strings: PresentationStrings) -> CGFloat {
         switch item {
-        case .input, .botInput, .silentPost, .commands, .scheduledMessages, .gift, .suggestPost:
+        case .input, .botInput, .silentPost, .commands, .scheduledMessages, .gift, .suggestPost, .instrument:
             return 32.0
         case let .messageAutoremoveTimeout(timeout):
             var imageWidth = (image?.size.width ?? 0.0) + CGFloat(8.0)

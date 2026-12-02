@@ -305,6 +305,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let instrumentSession = ChatInstrumentSession()
     /// The guitar's chord capsule over the chat, beside the fretboard; there only while the guitar panel is.
     private var guitarChordSelector: GuitarChordSelectorView?
+    /// Pause while recording, the note to go back to playing while paused: over the chat, above the composer's end.
+    private var instrumentControlButton: InstrumentControlButton?
+    private lazy var instrumentPreviewPlayer = InstrumentPreviewPlayer(audioSession: self.context.sharedContext.mediaManager.audioSession)
+    private var instrumentPhaseDisposable: Disposable?
     private var isSendingInstrumentMelody = false
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
@@ -980,7 +984,43 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.textInputPanelNode = ChatTextInputPanelNode(context: context, presentationInterfaceState: chatPresentationInterfaceState, presentationContext: ChatPresentationContext(context: context, backgroundNode: backgroundNode), presentController: { [weak self] controller in
             self?.interfaceInteraction?.presentController(controller, nil)
         })
-        self.textInputPanelNode?.instrumentNotesSignal = self.instrumentSession.notesSignal
+        self.textInputPanelNode?.instrumentStateSignal = self.instrumentSession.stateSignal
+        self.textInputPanelNode?.instrumentPreviewStateSignal = self.instrumentPreviewPlayer.stateSignal
+        self.textInputPanelNode?.instrumentTogglePreview = { [weak self] in
+            guard let self, let kind = chatInstrumentKind(inputText: self.chatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) else {
+                return
+            }
+            self.instrumentPreviewPlayer.toggle(notes: self.instrumentSession.notes, kind: kind)
+        }
+        self.textInputPanelNode?.instrumentReset = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.instrumentPreviewPlayer.stop()
+            self.instrumentSession.clear()
+        }
+        self.textInputPanelNode?.instrumentReturn = { [weak self] in
+            guard let self, let kind = chatInstrumentKind(inputText: self.chatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) else {
+                return
+            }
+            self.instrumentSession.isDismissedToKeyboard = false
+            self.interfaceInteraction?.updateInputModeAndDismissedButtonKeyboardMessageId({ state in
+                return (.instrument(kind), state.interfaceState.messageActionsState.closedButtonKeyboardMessageId)
+            })
+        }
+        // The control button, the capsule and the panel's lock follow the phase; listening ends when it changes.
+        self.instrumentPhaseDisposable = (self.instrumentSession.stateSignal
+        |> map { $0.phase }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] phase in
+            guard let self else {
+                return
+            }
+            if phase == .ready || phase == .recording {
+                self.instrumentPreviewPlayer.stop()
+            }
+            self.requestLayout(.animated(duration: 0.25, curve: .easeInOut))
+        })
         self.textInputPanelNode?.mediaItemViewFactory = { items, existing in
             // In-place update: reuse the existing container (surviving photo/video cells keep their bound fetch,
             // no re-flash) across add-more / delete-one; else build a fresh one.
@@ -1104,6 +1144,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     deinit {
+        self.instrumentPhaseDisposable?.dispose()
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
@@ -2947,7 +2988,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updateFrame(node: self.navigateButtons, frame: apparentNavigateButtonsFrame)
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
         
-        self.updateGuitarChordSelector(bottom: apparentNavigateButtonsFrame.maxY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
+        let instrumentControlFrame = CGRect(x: apparentNavigateButtonsFrame.maxX - InstrumentControlButton.size, y: apparentNavigateButtonsFrame.maxY - InstrumentControlButton.size, width: InstrumentControlButton.size, height: InstrumentControlButton.size)
+        let isInstrumentControlShown = self.updateInstrumentControlButton(frame: instrumentControlFrame, transition: transition)
+        // The scroll-down button gives way to the control button in the same place.
+        transition.updateAlpha(node: self.navigateButtons, alpha: isInstrumentControlShown ? 0.0 : 1.0)
+        // The capsule always stops above the control button's place, so it never covers it as it comes and goes.
+        self.updateGuitarChordSelector(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
         
         if let secondaryInputPanelNode = self.secondaryInputPanelNode, let apparentSecondaryInputPanelFrame = apparentSecondaryInputPanelFrame, !secondaryInputPanelNode.frame.equalTo(apparentSecondaryInputPanelFrame) {
             if immediatelyLayoutSecondaryInputPanelAndAnimateAppearance {
@@ -3853,6 +3899,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         // The melody belongs to the instrument's emoji: once the composer holds anything else, it is gone.
         if chatInstrumentKind(inputText: chatPresentationInterfaceState.interfaceState.effectiveInputState.inputText) == nil {
+            if self.instrumentSession.phase != .ready || !self.instrumentSession.notes.isEmpty {
+                self.instrumentPreviewPlayer.stop()
+            }
             self.instrumentSession.clear()
         }
         
@@ -4192,11 +4241,77 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    /// Shows the control button while an instrument is recording (pause) or paused (the note to play on); returns
+    /// whether it is shown.
+    private func updateInstrumentControlButton(frame: CGRect, transition: ContainedViewLayoutTransition) -> Bool {
+        var mode: InstrumentControlButton.Mode?
+        if case .instrument = self.chatPresentationInterfaceState.inputMode, self.inputNode is ChatInstrumentInputNode {
+            switch self.instrumentSession.phase {
+            case .recording:
+                mode = .pause
+            case .paused:
+                mode = .resume
+            case .ready, .finished:
+                mode = nil
+            }
+        }
+        let theme = self.chatPresentationInterfaceState.theme
+        if let mode {
+            let button: InstrumentControlButton
+            var appeared = false
+            if let current = self.instrumentControlButton {
+                button = current
+            } else {
+                button = InstrumentControlButton(frame: frame)
+                button.action = { [weak self] mode in
+                    guard let self else {
+                        return
+                    }
+                    let timestamp = CACurrentMediaTime()
+                    switch mode {
+                    case .pause:
+                        self.instrumentSession.pause(at: timestamp)
+                    case .resume:
+                        self.instrumentPreviewPlayer.stop()
+                        self.instrumentSession.resume(at: timestamp)
+                    }
+                }
+                self.contentContainerNode.contentNode.view.addSubview(button)
+                self.instrumentControlButton = button
+                appeared = true
+            }
+            button.update(mode: mode, isDark: theme.overallDarkAppearance, iconColor: theme.chat.inputPanel.panelControlColor)
+            if appeared {
+                button.frame = frame
+                button.alpha = 0.0
+                button.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
+                UIView.animate(withDuration: 0.25, delay: 0.0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
+                    button.alpha = 1.0
+                    button.transform = .identity
+                })
+            } else {
+                transition.updateFrame(view: button, frame: frame)
+            }
+            return true
+        } else if let button = self.instrumentControlButton {
+            self.instrumentControlButton = nil
+            button.isUserInteractionEnabled = false
+            UIView.animate(withDuration: 0.2, animations: {
+                button.alpha = 0.0
+                button.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
+            }, completion: { _ in
+                button.removeFromSuperview()
+            })
+        }
+        return false
+    }
+    
     /// Shows the chord capsule while the guitar panel is up, at the chat's right edge above the input panel (where the
     /// scroll-down button sits), and takes it away with the panel. A chord still held when it goes is let go.
     private func updateGuitarChordSelector(bottom: CGFloat, right: CGFloat, top: CGFloat, transition: ContainedViewLayoutTransition) {
         var isGuitar = false
-        if case .instrument(.guitar) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .guitar {
+        // Only while the guitar takes chords: gone once paused or finished, when the strings are locked.
+        if case .instrument(.guitar) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .guitar, self.instrumentSession.isPlayable {
             isGuitar = true
         }
         let height = min(GuitarChordSelectorView.preferredHeight, max(0.0, bottom - top))
@@ -4252,6 +4367,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         guard let kind = chatInstrumentKind(inputText: state.interfaceState.effectiveInputState.inputText), chatCanUseInstrumentInput(state) else {
             return false
         }
+        // A melody still recording ends here: held notes end now.
+        self.instrumentSession.pause(at: CACurrentMediaTime())
+        self.instrumentPreviewPlayer.stop()
         let notes = self.instrumentSession.notes
         var isInstrumentMode = false
         if case .instrument = state.inputMode {
