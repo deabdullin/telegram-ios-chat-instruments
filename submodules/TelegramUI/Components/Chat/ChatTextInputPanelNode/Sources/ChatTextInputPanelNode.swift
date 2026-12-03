@@ -1862,7 +1862,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var wasEditingMedia = false
         var hadMediaDraft = false
-        var wasInstrument = false
         if let interfaceState = self.presentationInterfaceState {
             if let editMessageState = interfaceState.editMessageState {
                 if case let .media(value) = editMessageState.content {
@@ -1870,9 +1869,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 }
             }
             hadMediaDraft = interfaceState.interfaceState.mediaDraftState != nil
-            if case .instrument = interfaceState.inputMode, self.instrumentState.phase != .ready {
-                wasInstrument = true
-            }
         }
                 
         var isMediaEnabled = true
@@ -2263,7 +2259,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     }
                 }
                 
-                if wasEditingMedia != isEditingMedia || hadMediaDraft != hasMediaDraft || wasInstrument != isInstrument || isFirstTime {
+                // The clip and the instrument's trash are swapped (animated) by `updateInstrumentChrome`.
+                if wasEditingMedia != isEditingMedia || hadMediaDraft != hasMediaDraft || isFirstTime {
                     if let customLeftAction = self.customLeftAction {
                         switch customLeftAction {
                         case .empty, .toggleExpanded, .settings:
@@ -4374,6 +4371,35 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     /// Plays or pauses listening to the melody (the field's play button when paused or finished).
     public var instrumentTogglePreview: (() -> Void)?
+    private var instrumentAttachmentIconShowsTrash: Bool?
+    
+    /// Blurs the attachment button's previous icon away while its new one comes into focus in its place.
+    private func animateAttachmentIconReplacement(previousImage: UIImage) {
+        guard let superview = self.attachmentButtonIcon.superview else {
+            return
+        }
+        let duration = 0.25
+        let transition = ComponentTransition(animation: .curve(duration: duration, curve: .easeInOut))
+        
+        let outgoingIcon = UIImageView(image: previousImage)
+        outgoingIcon.contentMode = self.attachmentButtonIcon.contentMode
+        outgoingIcon.tintColor = self.attachmentButtonIcon.tintColor
+        outgoingIcon.isUserInteractionEnabled = false
+        outgoingIcon.frame = self.attachmentButtonIcon.frame
+        superview.insertSubview(outgoingIcon, belowSubview: self.attachmentButtonIcon)
+        outgoingIcon.alpha = 0.0
+        outgoingIcon.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, removeOnCompletion: false, completion: { [weak outgoingIcon] _ in
+            outgoingIcon?.removeFromSuperview()
+        })
+        outgoingIcon.layer.animateScale(from: 1.0, to: 0.4, duration: duration, removeOnCompletion: false)
+        transition.animateBlur(layer: outgoingIcon.layer, fromRadius: 0.0, toRadius: 8.0, removeOnCompletion: false)
+        
+        let icon = self.attachmentButtonIcon
+        icon.layer.animateAlpha(from: 0.0, to: icon.alpha, duration: duration)
+        icon.layer.animateScale(from: 0.4, to: 1.0, duration: duration)
+        transition.animateBlur(layer: icon.layer, fromRadius: 8.0, toRadius: 0.0)
+    }
+    
     /// Forgets the melody and goes back to a fresh instrument (the trash, once something was played).
     public var instrumentReset: (() -> Void)?
     /// Brings the instrument back after the user switched to the keyboard (the note button).
@@ -4433,6 +4459,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             return
         }
         let theme = presentationInterfaceState.theme
+        // The clip and the instrument's trash cross over through a blur, as system symbols replace each other.
+        let showsTrash = self.isInstrumentWithMelody
+        var replacedIcon: UIImage?
+        if let previousShowsTrash = self.instrumentAttachmentIconShowsTrash, previousShowsTrash != showsTrash, presentationInterfaceState.interfaceState.mediaDraftState == nil, self.customLeftAction == nil {
+            replacedIcon = self.attachmentButtonIcon.image
+        }
+        self.instrumentAttachmentIconShowsTrash = showsTrash
         if self.isInstrumentWithMelody {
             self.attachmentButtonIcon.image = UIImage(bundleImageName: "Chat/Context Menu/Delete")?.withRenderingMode(.alwaysTemplate)
             self.attachmentButton.accessibilityLabel = presentationInterfaceState.strings.Common_Delete
@@ -4441,6 +4474,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.attachmentButton.accessibilityLabel = presentationInterfaceState.strings.VoiceOver_AttachMedia
         }
         self.attachmentButtonIcon.tintColor = theme.chat.inputPanel.panelControlColor
+        if let replacedIcon, replacedIcon !== self.attachmentButtonIcon.image {
+            self.animateAttachmentIconReplacement(previousImage: replacedIcon)
+        }
         var isInstrument = false
         if case .instrument = presentationInterfaceState.inputMode {
             isInstrument = true
@@ -4458,35 +4494,52 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private var instrumentEmojiMaskLayer: CAShapeLayer?
     private weak var instrumentEmojiMaskedView: UIView?
     
-    /// In this build the instrument's emoji in the field plays as its animation. The text stays the plain emoji (it
-    /// is what the draft keeps and what turns the instrument on), so the animation lies over the glyph, and a mask
-    /// with a hole hides the glyph itself: a colour emoji ignores the text colour.
-    /// The caret's colour while an instrument hides it; restored once the instrument goes.
+    /// The instrument's emoji shows as the plain glyph while the instrument is ready. Once something was played the
+    /// status (dot and seconds, or the play button) takes its place: the text stays the emoji (it is what the draft
+    /// keeps and what turns the instrument on), so a mask with a hole hides the glyph, since a colour emoji ignores
+    /// the text colour.
+    /// The caret's colour while an instrument's emoji hides it; restored once the field holds anything else.
     private var instrumentHiddenCaretColor: UIColor?
+    /// The field the caret was hidden in: the composer can swap its field (legacy and native), and a new one starts
+    /// with its own caret.
+    private weak var instrumentHiddenCaretNode: ASDisplayNode?
     
-    /// An instrument plays instead of typing: the field keeps focus (the panel needs it) but shows no caret.
+    /// While the field holds only an instrument's emoji there is nothing to type at: the caret is hidden, whether the
+    /// instrument is up, recording, paused or put away for the keyboard. Applied on every update, since a theme or
+    /// tint change, or a snapshot, can put the colour back.
     private func updateInstrumentCaret() {
-        guard let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState else {
+        guard let richTextInputNode = self.richTextInputNode else {
             return
         }
-        var isInstrument = false
-        if case .instrument = presentationInterfaceState.inputMode {
-            isInstrument = true
+        var isInstrumentEmoji = false
+        if let attributedText = richTextInputNode.attributedText, chatInstrumentKind(inputText: attributedText) != nil {
+            isInstrumentEmoji = true
         }
-        if isInstrument {
+        if self.instrumentHiddenCaretNode !== richTextInputNode.asNode {
+            // A new field: whatever was saved belonged to the old one.
+            self.instrumentHiddenCaretColor = nil
+            self.instrumentHiddenCaretNode = nil
+        }
+        if isInstrumentEmoji {
             if self.instrumentHiddenCaretColor == nil {
                 self.instrumentHiddenCaretColor = richTextInputNode.inputCaretColor
+                self.instrumentHiddenCaretNode = richTextInputNode.asNode
+            }
+            if richTextInputNode.inputCaretColor != .clear {
                 richTextInputNode.inputCaretColor = .clear
             }
         } else if let color = self.instrumentHiddenCaretColor {
             self.instrumentHiddenCaretColor = nil
+            self.instrumentHiddenCaretNode = nil
             richTextInputNode.inputCaretColor = color
         }
     }
     
     private func updateInstrumentEmoji() {
         self.updateInstrumentCaret()
-        guard let richTextInputNode = self.richTextInputNode, let attributedText = richTextInputNode.attributedText, let kind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)), editorEmojiRect.width > 0.0, editorEmojiRect.height > 0.0 else {
+        // Ready to play, the field shows the plain emoji; once something was played the status takes its place, so
+        // the glyph is masked away from then on.
+        guard self.isInstrumentWithMelody, let richTextInputNode = self.richTextInputNode, let attributedText = richTextInputNode.attributedText, let kind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)), editorEmojiRect.width > 0.0, editorEmojiRect.height > 0.0 else {
             if let instrumentEmojiAnimationNode = self.instrumentEmojiAnimationNode {
                 self.instrumentEmojiAnimationNode = nil
                 self.instrumentEmojiAnimationKind = nil
@@ -4674,7 +4727,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         var hasTracking = false
         var hasTrackingView = false
-        if richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText {
+        // A field holding just an instrument's emoji is the instrument: no custom emoji suggested over it.
+        if richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText, chatInstrumentKind(inputText: attributedText) == nil {
             let selectedSubstring = attributedText.attributedSubstring(from: NSRange(location: 0, length: min(attributedText.length, richTextInputNode.selectedRange.location)))
             if let lastCharacter = selectedSubstring.string.last, String(lastCharacter).isSingleEmoji {
                 let queryLength = (String(lastCharacter) as NSString).length

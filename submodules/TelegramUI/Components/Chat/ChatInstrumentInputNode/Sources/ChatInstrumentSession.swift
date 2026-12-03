@@ -100,9 +100,36 @@ public final class ChatInstrumentSession {
     // Renamed when the keyboard came to start at A0, so a position counted from C0 is not read as one from A0.
     private static let pianoPositionDefaultsKey = "ChatInstrumentPianoPositionFromA0"
 
+    /// A wide panel (a phone in landscape) shows twice the keys, `pianoWideExtraKeys` more on each side of the eight the
+    /// position names, so the position stays the same keys' middle. Its reach is narrower by as much at both ends.
+    public static let pianoWideExtraKeys = 4
+    public var isPianoWide: Bool = false {
+        didSet {
+            if self.isPianoWide != oldValue {
+                // Back inside the narrower reach.
+                let position = self.pianoPosition
+                self.pianoPosition = position
+                self.isPianoWidePromise.set(self.isPianoWide)
+            }
+        }
+    }
+    private let isPianoWidePromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+    public var isPianoWideSignal: Signal<Bool, NoError> {
+        return self.isPianoWidePromise.get()
+    }
+    /// The positions the keyboard can rest at now.
+    public var pianoEffectivePositionRange: ClosedRange<Int> {
+        let range = ChatInstrumentSession.pianoPositionRange
+        if self.isPianoWide {
+            return (range.lowerBound + ChatInstrumentSession.pianoWideExtraKeys) ... (range.upperBound - ChatInstrumentSession.pianoWideExtraKeys)
+        }
+        return range
+    }
+
     public var pianoPosition: Int = ChatInstrumentSession.loadPianoPosition() {
         didSet {
-            let clamped = min(max(self.pianoPosition, ChatInstrumentSession.pianoPositionRange.lowerBound), ChatInstrumentSession.pianoPositionRange.upperBound)
+            let range = self.pianoEffectivePositionRange
+            let clamped = min(max(self.pianoPosition, range.lowerBound), range.upperBound)
             if clamped != self.pianoPosition {
                 // Assigning inside didSet does not run didSet again.
                 self.pianoPosition = clamped

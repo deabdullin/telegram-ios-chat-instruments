@@ -143,6 +143,7 @@ final class GuitarView: InstrumentTouchView {
     /// How far in from each side the outer strings sit, as a fraction of the width (the design's margins).
     private static let sideInsetFraction: CGFloat = 0.125
     private static let fretCount = 5
+    private static let maxWideStringSpacing: CGFloat = 62.0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -181,12 +182,15 @@ final class GuitarView: InstrumentTouchView {
         }
     }
 
+    /// On a wide panel the strings keep about a phone's portrait spacing, gathered in the middle; the frets still run
+    /// across the whole width.
     private var stringSpacing: CGFloat {
-        return self.bounds.width * (1.0 - GuitarView.sideInsetFraction * 2.0) / 5.0
+        let spacing = self.bounds.width * (1.0 - GuitarView.sideInsetFraction * 2.0) / 5.0
+        return self.isWideLayout ? min(spacing, GuitarView.maxWideStringSpacing) : spacing
     }
 
     private func stringCenterX(_ string: Int) -> CGFloat {
-        return self.bounds.width * GuitarView.sideInsetFraction + CGFloat(string) * self.stringSpacing
+        return floor(self.bounds.width * 0.5 - self.stringSpacing * 2.5) + CGFloat(string) * self.stringSpacing
     }
 
     override func layoutSubviews() {

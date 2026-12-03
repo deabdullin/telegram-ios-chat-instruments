@@ -27,6 +27,12 @@ public final class ChatInstrumentInputNode: ChatInputNode {
     private let surfaceMask = CAShapeLayer()
     private static let cornerRadius: CGFloat = 32.0
 
+    /// Whether a panel this wide lies across the screen (a phone in landscape, or wider): the piano shows twice the
+    /// keys, the drums lie in a row, and the piano's and guitar's capsules lie on their side above the input field.
+    public static func isWideLayout(width: CGFloat) -> Bool {
+        return width >= 560.0
+    }
+
     /// The note each held key is playing (its session token and pitch), keyed by what the surface reports: a pitch
     /// for the piano and drums, a string number for the guitar.
     private var heldNotes: [Int: (token: Int, pitch: Int)] = [:]
@@ -166,8 +172,14 @@ public final class ChatInstrumentInputNode: ChatInputNode {
         case .piano:
             surfaceHeight = max(0.0, panelHeight - bottomInset - 14.0)
         }
-        let surfaceWidth = width - leftInset - rightInset
-        let surfaceFrame = CGRect(x: leftInset, y: -radius, width: surfaceWidth, height: surfaceHeight + radius)
+        // Edge to edge, under the side insets too: the screen's corners round the outer keys, strings and pads off.
+        let isWide = ChatInstrumentInputNode.isWideLayout(width: width)
+        self.keyboardView.isWideLayout = isWide
+        if self.kind == .piano {
+            self.session.isPianoWide = isWide
+        }
+        let surfaceWidth = width
+        let surfaceFrame = CGRect(x: 0.0, y: -radius, width: surfaceWidth, height: surfaceHeight + radius)
         transition.updateFrame(view: self.keyboardView, frame: surfaceFrame)
         transition.updateFrame(view: self.lockOverlay, frame: CGRect(origin: CGPoint(), size: surfaceFrame.size))
         

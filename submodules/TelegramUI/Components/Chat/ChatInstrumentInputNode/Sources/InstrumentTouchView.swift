@@ -17,6 +17,16 @@ class InstrumentTouchView: UIView {
         }
     }
 
+    /// The panel lies across a wide screen (a phone in landscape): the piano shows twice the keys, the drum kit lies in
+    /// a row, the strings keep their spacing in the middle.
+    var isWideLayout: Bool = false {
+        didSet {
+            if self.isWideLayout != oldValue {
+                self.setNeedsLayout()
+            }
+        }
+    }
+
     /// The part of the bounds below `topExtension`.
     var playArea: CGRect {
         let bounds = self.bounds

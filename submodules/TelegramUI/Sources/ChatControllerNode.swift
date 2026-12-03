@@ -304,13 +304,26 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// the composer still holds the instrument's emoji.
     let instrumentSession = ChatInstrumentSession()
     /// The guitar's chord capsule over the chat, beside the fretboard; there only while the guitar panel is.
-    private var guitarChordSelector: GuitarChordSelectorView?
+    var guitarChordSelector: GuitarChordSelectorView?
     private var pianoOctavePanel: PianoOctavePanelView?
     /// Pause while recording, the note to go back to playing while paused: over the chat, above the composer's end.
     private var instrumentControlButton: InstrumentControlButton?
     private lazy var instrumentPreviewPlayer = InstrumentPreviewPlayer(audioSession: self.context.sharedContext.mediaManager.audioSession)
     private var instrumentPhaseDisposable: Disposable?
     private var isSendingInstrumentMelody = false
+    /// The system keyboard and an instrument never move at once: switching from the keyboard to an instrument first
+    /// lets the keyboard go all the way down and only then raises the instrument, and switching back first lowers the
+    /// instrument and only then raises the keyboard. While the first is set the instrument panel is held back; while
+    /// the second is set the field keeps the empty input view, so the keyboard stays down.
+    private var instrumentAwaitsKeyboardDismissal = false
+    /// The keyboard is gone and the field is taking its empty input view: the layouts that this sets off (immediate
+    /// ones, from the window and the keyboard notifications) still leave the instrument out, so that it comes up in
+    /// the animated layout that follows rather than appearing at once.
+    private var instrumentHeldForReveal = false
+    private var keyboardAwaitsInstrumentDismissal = false
+    private var instrumentKeyboardSwitchTimer: SwiftSignalKit.Timer?
+    private static let instrumentRevealDelay: Double = 0.22
+    private static let keyboardRevealDelay: Double = 0.18
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
     
@@ -1146,6 +1159,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     deinit {
         self.instrumentPhaseDisposable?.dispose()
+        self.instrumentKeyboardSwitchTimer?.invalidate()
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
@@ -1974,9 +1988,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             previewing = false
         }
         
-        let inputNodeForState = inputNodeForChatPresentationIntefaceState(self.chatPresentationInterfaceState, context: self.context, currentNode: self.inputNode, interfaceInteraction: self.interfaceInteraction, controllerInteraction: self.controllerInteraction, inputPanelNode: self.inputPanelNode, instrumentSession: self.instrumentSession, makeMediaInputNode: {
+        var inputNodeForState = inputNodeForChatPresentationIntefaceState(self.chatPresentationInterfaceState, context: self.context, currentNode: self.inputNode, interfaceInteraction: self.interfaceInteraction, controllerInteraction: self.controllerInteraction, inputPanelNode: self.inputPanelNode, instrumentSession: self.instrumentSession, makeMediaInputNode: {
             return self.makeMediaInputNode()
         })
+        // The keyboard is still going down: the instrument comes up after it.
+        if self.instrumentAwaitsKeyboardDismissal || self.instrumentHeldForReveal, inputNodeForState is ChatInstrumentInputNode, !(self.inputNode is ChatInstrumentInputNode) {
+            inputNodeForState = nil
+        }
         
         // The gap between the bottom inset and the bottom panels.
         let inputPanelsInset: CGFloat = 8.0
@@ -2994,8 +3012,18 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         // The scroll-down button gives way to the control button in the same place.
         transition.updateAlpha(node: self.navigateButtons, alpha: isInstrumentControlShown ? 0.0 : 1.0)
         // The capsule always stops above the control button's place, so it never covers it as it comes and goes.
-        self.updateGuitarChordSelector(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
-        self.updatePianoOctavePanel(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, transition: transition)
+        // On a wide screen the capsules lie on their side, centred above the input field, level with the control
+        // button and clear of it on both sides.
+        var wideCapsuleBand: (centerX: CGFloat, maxWidth: CGFloat, bottom: CGFloat)?
+        if ChatInstrumentInputNode.isWideLayout(width: layout.size.width) {
+            let centerX = floor(layout.size.width * 0.5)
+            let leftLimit = layout.safeInsets.left + 16.0
+            let rightLimit = instrumentControlFrame.minX - 12.0
+            let maxWidth = max(0.0, 2.0 * min(centerX - leftLimit, rightLimit - centerX))
+            wideCapsuleBand = (centerX, maxWidth, instrumentControlFrame.maxY)
+        }
+        self.updateGuitarChordSelector(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, wideBand: wideCapsuleBand, transition: transition)
+        self.updatePianoOctavePanel(bottom: instrumentControlFrame.minY - 12.0, right: apparentNavigateButtonsFrame.maxX, top: insets.top + (headerPanelsSize?.height ?? 0.0) + 12.0, wideBand: wideCapsuleBand, transition: transition)
         
         if let secondaryInputPanelNode = self.secondaryInputPanelNode, let apparentSecondaryInputPanelFrame = apparentSecondaryInputPanelFrame, !secondaryInputPanelNode.frame.equalTo(apparentSecondaryInputPanelFrame) {
             if immediatelyLayoutSecondaryInputPanelAndAnimateAppearance {
@@ -3871,6 +3899,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private func chatPresentationInterfaceStateInputView(_ state: ChatPresentationInterfaceState) -> UIView? {
         switch state.inputMode {
         case .text:
+            // The instrument is still going down: the keyboard comes up after it.
+            return self.keyboardAwaitsInstrumentDismissal ? self.emptyInputView : nil
+        case .instrument where self.instrumentAwaitsKeyboardDismissal:
+            // The keyboard is sliding down first; the empty input view goes in once it is out of sight.
             return nil
         case .media, .instrument:
             // The field keeps focus and its caret, while an input node takes the keyboard's place.
@@ -3931,6 +3963,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             if self.pendingSwitchToChatLocation == nil {
                 self.loadingPlaceholderNode?.updatePresentationInterfaceState(renderedPeer: chatPresentationInterfaceState.renderedPeer.flatMap(EngineRenderedPeer.init), chatLocation: self.chatLocation)
             }
+            
+            self.updateInstrumentKeyboardSwitch(from: self.chatPresentationInterfaceState, to: chatPresentationInterfaceState)
             
             var updatedInputFocus = self.chatPresentationInterfaceStateRequiresInputFocus(self.chatPresentationInterfaceState) != self.chatPresentationInterfaceStateRequiresInputFocus(chatPresentationInterfaceState)
             if self.chatPresentationInterfaceStateInputView(self.chatPresentationInterfaceState) !== self.chatPresentationInterfaceStateInputView(chatPresentationInterfaceState) {
@@ -4243,6 +4277,121 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    /// Starts the two-step switch between the system keyboard and an instrument panel (see
+    /// `instrumentAwaitsKeyboardDismissal`), or drops one in progress once the input mode goes elsewhere.
+    private func updateInstrumentKeyboardSwitch(from previous: ChatPresentationInterfaceState, to updated: ChatPresentationInterfaceState) {
+        var wasInstrument = false
+        if case .instrument = previous.inputMode {
+            wasInstrument = true
+        }
+        var isInstrument = false
+        if case .instrument = updated.inputMode {
+            isInstrument = true
+        }
+        var wasText = false
+        if case .text = previous.inputMode {
+            wasText = true
+        }
+        var isText = false
+        if case .text = updated.inputMode {
+            isText = true
+        }
+        let isFieldFocused = self.textInputPanelNode?.richTextInputNode?.isInputFirstResponder ?? false
+        
+        if wasText && isInstrument {
+            let keyboardHeight = self.validLayout?.0.inputHeight ?? 0.0
+            self.cancelInstrumentKeyboardSwitch()
+            if isFieldFocused && keyboardHeight > 50.0 && !(self.inputNode is ChatInstrumentInputNode), let window = self.context.sharedContext.mainWindow {
+                self.instrumentAwaitsKeyboardDismissal = true
+                // The slide starts once this state's own layout pass is committed, so that the field moves only with
+                // the window's keyboard transition and stays on the keyboard's top edge, instead of the state's
+                // transition carrying it ahead of the keyboard.
+                DispatchQueue.main.async { [weak self, weak window] in
+                    guard let self, let window, self.instrumentAwaitsKeyboardDismissal, self.instrumentKeyboardSwitchTimer == nil else {
+                        return
+                    }
+                    self.startInstrumentKeyboardSlideOut(window: window)
+                }
+            }
+        } else if wasInstrument && isText {
+            self.cancelInstrumentKeyboardSwitch()
+            if isFieldFocused && self.inputNode is ChatInstrumentInputNode {
+                self.keyboardAwaitsInstrumentDismissal = true
+                self.instrumentKeyboardSwitchTimer = SwiftSignalKit.Timer(timeout: ChatControllerNode.keyboardRevealDelay, repeat: false, completion: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.instrumentKeyboardSwitchTimer = nil
+                    self.keyboardAwaitsInstrumentDismissal = false
+                    self.applyDeferredKeyboardInputView()
+                }, queue: .mainQueue())
+                self.instrumentKeyboardSwitchTimer?.start()
+            }
+        } else if (self.instrumentAwaitsKeyboardDismissal && !isInstrument) || (self.keyboardAwaitsInstrumentDismissal && !isText) {
+            self.cancelInstrumentKeyboardSwitch()
+        }
+    }
+    
+    /// The keyboard slides down as in an interactive dismissal (the field keeps focus, riding on its top edge); once it
+    /// is out of sight the empty input view replaces it and the instrument comes up with the field.
+    private func startInstrumentKeyboardSlideOut(window: Window1) {
+        window.slideKeyboardOutForReplacement(transition: .animated(duration: ChatControllerNode.instrumentRevealDelay, curve: .easeInOut))
+        self.instrumentKeyboardSwitchTimer = SwiftSignalKit.Timer(timeout: ChatControllerNode.instrumentRevealDelay, repeat: false, completion: { [weak self, weak window] in
+            guard let self else {
+                return
+            }
+            self.instrumentKeyboardSwitchTimer = nil
+            self.instrumentAwaitsKeyboardDismissal = false
+            self.instrumentHeldForReveal = true
+            self.applyDeferredKeyboardInputView()
+            // The keyboard's own notifications for the swap arrive within this run loop turn, while the window still
+            // holds the input height at zero; after them the height comes back on one spring that also lets the
+            // instrument in, so the field and the instrument rise together, as if the instrument had been waiting
+            // below the screen.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, self.instrumentHeldForReveal else {
+                    return
+                }
+                self.instrumentHeldForReveal = false
+                let transition: ContainedViewLayoutTransition = .animated(duration: 0.3, curve: .spring)
+                if let window {
+                    window.restoreKeyboardAfterSlideOut(transition: transition)
+                }
+                self.requestLayout(transition)
+            }
+        }, queue: .mainQueue())
+        self.instrumentKeyboardSwitchTimer?.start()
+    }
+
+    private func cancelInstrumentKeyboardSwitch() {
+        self.instrumentKeyboardSwitchTimer?.invalidate()
+        self.instrumentKeyboardSwitchTimer = nil
+        if self.instrumentAwaitsKeyboardDismissal || self.instrumentHeldForReveal {
+            self.instrumentAwaitsKeyboardDismissal = false
+            self.instrumentHeldForReveal = false
+            // Does nothing unless the keyboard is still slid out (the slide may not have started yet).
+            self.context.sharedContext.mainWindow?.restoreKeyboardAfterSlideOut()
+        }
+        if self.keyboardAwaitsInstrumentDismissal {
+            self.keyboardAwaitsInstrumentDismissal = false
+            self.applyDeferredKeyboardInputView()
+        }
+    }
+    
+    /// The instrument is down: the field takes the input view its mode asks for, raising the keyboard.
+    private func applyDeferredKeyboardInputView() {
+        guard let richTextInputNode = self.textInputPanelNode?.richTextInputNode else {
+            return
+        }
+        let inputView = self.chatPresentationInterfaceStateInputView(self.chatPresentationInterfaceState)
+        if richTextInputNode.keyboardInputView !== inputView {
+            richTextInputNode.keyboardInputView = inputView
+            if richTextInputNode.isInputFirstResponder {
+                richTextInputNode.reloadInputViews()
+            }
+        }
+    }
+    
     /// Shows the control button while an instrument is recording (pause) or paused (the note to play on); returns
     /// whether it is shown.
     private func updateInstrumentControlButton(frame: CGRect, transition: ContainedViewLayoutTransition) -> Bool {
@@ -4310,17 +4459,28 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     /// Shows the chord capsule while the guitar panel is up, at the chat's right edge above the input panel (where the
     /// scroll-down button sits), and takes it away with the panel. A chord still held when it goes is let go.
-    private func updateGuitarChordSelector(bottom: CGFloat, right: CGFloat, top: CGFloat, transition: ContainedViewLayoutTransition) {
+    private func updateGuitarChordSelector(bottom: CGFloat, right: CGFloat, top: CGFloat, wideBand: (centerX: CGFloat, maxWidth: CGFloat, bottom: CGFloat)?, transition: ContainedViewLayoutTransition) {
         var isGuitar = false
         // Only while the guitar takes chords: gone once paused or finished, when the strings are locked.
         if case .instrument(.guitar) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .guitar, self.instrumentSession.isPlayable {
             isGuitar = true
         }
-        let height = min(GuitarChordSelectorView.preferredHeight, max(0.0, bottom - top))
-        let width = GuitarChordSelectorView.width
-        let frame = CGRect(x: right - width, y: bottom - height, width: width, height: height)
+        let frame: CGRect
+        let fits: Bool
+        if let wideBand {
+            let width = min(GuitarChordSelectorView.preferredHorizontalLength, wideBand.maxWidth)
+            let height = GuitarChordSelectorView.width
+            frame = CGRect(x: wideBand.centerX - floor(width * 0.5), y: wideBand.bottom - height, width: width, height: height)
+            fits = width >= 120.0
+        } else {
+            let height = min(GuitarChordSelectorView.preferredHeight, max(0.0, bottom - top))
+            let width = GuitarChordSelectorView.width
+            frame = CGRect(x: right - width, y: bottom - height, width: width, height: height)
+            fits = height >= 120.0
+        }
+        let width = frame.width
         
-        if isGuitar && height >= 120.0 {
+        if isGuitar && fits {
             let selector: GuitarChordSelectorView
             var appeared = false
             if let current = self.guitarChordSelector {
@@ -4338,7 +4498,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 selector.frame = frame
                 selector.update(size: frame.size, isDark: self.chatPresentationInterfaceState.theme.overallDarkAppearance, transition: .immediate)
                 selector.alpha = 0.0
-                selector.transform = CGAffineTransform(translationX: width + 16.0, y: 0.0)
+                // A vertical capsule comes in from the right edge, a horizontal one rises a little into place.
+                selector.transform = wideBand != nil ? CGAffineTransform(translationX: 0.0, y: 16.0).scaledBy(x: 0.9, y: 0.9) : CGAffineTransform(translationX: width + 16.0, y: 0.0)
                 UIView.animate(withDuration: 0.3, delay: 0.0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
                     selector.alpha = 1.0
                     selector.transform = .identity
@@ -4354,7 +4515,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             selector.isUserInteractionEnabled = false
             UIView.animate(withDuration: 0.2, animations: {
                 selector.alpha = 0.0
-                selector.transform = CGAffineTransform(translationX: selector.bounds.width + 16.0, y: 0.0)
+                selector.transform = selector.bounds.width > selector.bounds.height ? CGAffineTransform(translationX: 0.0, y: 16.0).scaledBy(x: 0.9, y: 0.9) : CGAffineTransform(translationX: selector.bounds.width + 16.0, y: 0.0)
             }, completion: { _ in
                 selector.removeFromSuperview()
             })
@@ -4363,18 +4524,29 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     /// Shows the piano's octave panel while the piano panel is up, where the guitar keeps its chord capsule, and takes it
     /// away with the panel or once the piano is locked (paused or finished).
-    private func updatePianoOctavePanel(bottom: CGFloat, right: CGFloat, top: CGFloat, transition: ContainedViewLayoutTransition) {
+    private func updatePianoOctavePanel(bottom: CGFloat, right: CGFloat, top: CGFloat, wideBand: (centerX: CGFloat, maxWidth: CGFloat, bottom: CGFloat)?, transition: ContainedViewLayoutTransition) {
         var isPiano = false
         if case .instrument(.piano) = self.chatPresentationInterfaceState.inputMode, let inputNode = self.inputNode as? ChatInstrumentInputNode, inputNode.kind == .piano, self.instrumentSession.isPlayable {
             isPiano = true
         }
-        let height = min(PianoOctavePanelView.preferredHeight, max(0.0, bottom - top))
-        let width = PianoOctavePanelView.width
-        // Midway between the chat's top and the control button's place.
-        let frame = CGRect(x: right - width, y: floor(top + (bottom - top - height) * 0.5), width: width, height: height)
+        let frame: CGRect
+        let fits: Bool
+        if let wideBand {
+            let width = min(PianoOctavePanelView.preferredHeight, wideBand.maxWidth)
+            let height = PianoOctavePanelView.width
+            frame = CGRect(x: wideBand.centerX - floor(width * 0.5), y: wideBand.bottom - height, width: width, height: height)
+            fits = width >= 100.0
+        } else {
+            let height = min(PianoOctavePanelView.preferredHeight, max(0.0, bottom - top))
+            let width = PianoOctavePanelView.width
+            // Midway between the chat's top and the control button's place.
+            frame = CGRect(x: right - width, y: floor(top + (bottom - top - height) * 0.5), width: width, height: height)
+            fits = height >= 100.0
+        }
+        let width = frame.width
         let isDark = self.chatPresentationInterfaceState.theme.overallDarkAppearance
 
-        if isPiano && height >= 100.0 {
+        if isPiano && fits {
             if let panel = self.pianoOctavePanel {
                 transition.updateFrame(view: panel, frame: frame)
                 panel.update(size: frame.size, isDark: isDark, transition: ComponentTransition(transition))
@@ -4385,7 +4557,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 panel.frame = frame
                 panel.update(size: frame.size, isDark: isDark, transition: .immediate)
                 panel.alpha = 0.0
-                panel.transform = CGAffineTransform(translationX: width + 16.0, y: 0.0)
+                // A vertical capsule comes in from the right edge, a horizontal one rises a little into place.
+                panel.transform = wideBand != nil ? CGAffineTransform(translationX: 0.0, y: 16.0).scaledBy(x: 0.9, y: 0.9) : CGAffineTransform(translationX: width + 16.0, y: 0.0)
                 UIView.animate(withDuration: 0.3, delay: 0.0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
                     panel.alpha = 1.0
                     panel.transform = .identity
@@ -4396,7 +4569,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             panel.isUserInteractionEnabled = false
             UIView.animate(withDuration: 0.2, animations: {
                 panel.alpha = 0.0
-                panel.transform = CGAffineTransform(translationX: panel.bounds.width + 16.0, y: 0.0)
+                panel.transform = panel.bounds.width > panel.bounds.height ? CGAffineTransform(translationX: 0.0, y: 16.0).scaledBy(x: 0.9, y: 0.9) : CGAffineTransform(translationX: panel.bounds.width + 16.0, y: 0.0)
             }, completion: { _ in
                 panel.removeFromSuperview()
             })

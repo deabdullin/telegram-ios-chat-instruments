@@ -50,6 +50,8 @@ public final class PianoOctavePanelView: UIView {
     private var isUpEnabled = true
 
     public static let width: CGFloat = 44.0
+    /// Lying on its side (a wide panel): the items run left to right, the lock last.
+    private var isHorizontal = false
     private static let itemLength: CGFloat = 48.0
     public static let preferredHeight: CGFloat = PianoOctavePanelView.itemLength * 3.0
 
@@ -78,8 +80,8 @@ public final class PianoOctavePanelView: UIView {
         }
         self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped(_:))))
 
-        self.stateDisposable = (combineLatest(session.pianoPositionSignal, session.pianoScrollUnlockedSignal)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] position, isUnlocked in
+        self.stateDisposable = (combineLatest(session.pianoPositionSignal, session.pianoScrollUnlockedSignal, session.isPianoWideSignal)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] position, isUnlocked, _ in
             self?.updateItems(position: position, isUnlocked: isUnlocked)
         })
     }
@@ -93,11 +95,11 @@ public final class PianoOctavePanelView: UIView {
     }
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-        let y = recognizer.location(in: self).y
+        let location = recognizer.location(in: self)
         // The item whose band holds the tap; the capsule's rounded ends belong to the outer items.
-        if y < self.upItem.frame.minY {
+        if self.isHorizontal ? location.x < self.upItem.frame.minX : location.y < self.upItem.frame.minY {
             self.octaveDown()
-        } else if y < self.lockItem.frame.minY {
+        } else if self.isHorizontal ? location.x < self.lockItem.frame.minX : location.y < self.lockItem.frame.minY {
             self.octaveUp()
         } else {
             self.toggleLock()
@@ -137,7 +139,7 @@ public final class PianoOctavePanelView: UIView {
         self.lockItem.accessibilityLabel = isUnlocked ? "Unlocked" : "Locked"
 
         // At either end of the keyboard's reach the arrow that would go past it fades and stops working.
-        let range = ChatInstrumentSession.pianoPositionRange
+        let range = self.session.pianoEffectivePositionRange
         self.isDownEnabled = position > range.lowerBound
         self.isUpEnabled = position < range.upperBound
         self.downItem.alpha = self.isDownEnabled ? 1.0 : 0.3
@@ -152,12 +154,22 @@ public final class PianoOctavePanelView: UIView {
         self.isDark = isDark
         let bounds = CGRect(origin: CGPoint(), size: size)
         transition.setFrame(view: self.backgroundView, frame: bounds)
-        self.backgroundView.update(size: size, cornerRadius: size.width * 0.5, isDark: isDark, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
+        self.isHorizontal = size.width > size.height
+        self.backgroundView.update(size: size, cornerRadius: min(size.width, size.height) * 0.5, isDark: isDark, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
 
-        let itemLength = min(PianoOctavePanelView.itemLength, size.height / 3.0)
-        let top = floor((size.height - itemLength * 3.0) * 0.5)
-        for (index, item) in [self.downItem, self.upItem, self.lockItem].enumerated() {
-            item.frame = CGRect(x: 0.0, y: top + CGFloat(index) * itemLength, width: size.width, height: itemLength)
+        let items = [self.downItem, self.upItem, self.lockItem]
+        if self.isHorizontal {
+            let itemLength = min(PianoOctavePanelView.itemLength, size.width / 3.0)
+            let left = floor((size.width - itemLength * 3.0) * 0.5)
+            for (index, item) in items.enumerated() {
+                item.frame = CGRect(x: left + CGFloat(index) * itemLength, y: 0.0, width: itemLength, height: size.height)
+            }
+        } else {
+            let itemLength = min(PianoOctavePanelView.itemLength, size.height / 3.0)
+            let top = floor((size.height - itemLength * 3.0) * 0.5)
+            for (index, item) in items.enumerated() {
+                item.frame = CGRect(x: 0.0, y: top + CGFloat(index) * itemLength, width: size.width, height: itemLength)
+            }
         }
         if darkChanged {
             self.updateItems(position: self.session.pianoPosition, isUnlocked: self.session.isPianoScrollUnlocked)

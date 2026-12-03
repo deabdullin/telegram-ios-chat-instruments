@@ -406,6 +406,8 @@ public class Window1 {
     private var updatingLayout: UpdatingLayout?
     private var updatedContainerLayout: ContainerViewLayout?
     private var upperKeyboardInputPositionBound: CGFloat?
+    /// The keyboard was slid out of sight to be replaced, not dismissed: editing must not end when it gets there.
+    private var isKeyboardSlidOutForReplacement = false
     // See `WindowHost.dismissedKeyboardByCurrentGesture` for the contract. Written only from the
     // `WindowPanRecognizer` touch-delivery closures: cleared when a touch sequence begins, set when
     // that sequence's release dismisses the keyboard.
@@ -1494,7 +1496,7 @@ public class Window1 {
                         print("hide with \(updatingLayout.transition)")
                     }
                     self.keyboardManager?.updateInteractiveInputOffset(updatedInputOffset, transition: updatingLayout.transition, completion: { [weak self] in
-                        if let strongSelf = self, hide {
+                        if let strongSelf = self, hide, !strongSelf.isKeyboardSlidOutForReplacement {
                             strongSelf.updateLayout {
                                 $0.update(upperKeyboardInputPositionBound: nil, transition: .immediate, overrideTransition: false)
                             }
@@ -1598,6 +1600,29 @@ public class Window1 {
         }
     }
     
+    /// Slides the system keyboard down out of sight, as an interactive dismissal does, but keeps the first responder:
+    /// for a caller about to replace the keyboard with an input view of its own (an instrument panel), so the keyboard
+    /// visibly goes down first. Call `restoreKeyboardAfterSlideOut()` once the replacement input view is in place.
+    public func slideKeyboardOutForReplacement(transition: ContainedViewLayoutTransition) {
+        self.isKeyboardSlidOutForReplacement = true
+        self.updateLayout {
+            $0.update(upperKeyboardInputPositionBound: self.windowLayout.size.height, transition: transition, overrideTransition: false)
+        }
+    }
+
+    /// Puts the keyboard window back where it belongs after `slideKeyboardOutForReplacement`: by then the keyboard
+    /// shows the replacement input view. The input height comes back with `transition`, so whatever replaces the
+    /// keyboard can rise into it with the layout above it.
+    public func restoreKeyboardAfterSlideOut(transition: ContainedViewLayoutTransition = .immediate) {
+        guard self.isKeyboardSlidOutForReplacement else {
+            return
+        }
+        self.isKeyboardSlidOutForReplacement = false
+        self.updateLayout {
+            $0.update(upperKeyboardInputPositionBound: nil, transition: transition, overrideTransition: false)
+        }
+    }
+
     public func simulateKeyboardDismiss(transition: ContainedViewLayoutTransition) {
         var simulate = false
         for controller in self.overlayPresentationContext.controllers {

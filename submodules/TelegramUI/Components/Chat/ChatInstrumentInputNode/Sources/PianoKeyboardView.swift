@@ -1,7 +1,8 @@
 import Foundation
 import UIKit
 
-/// A piano keyboard from A0, a grand piano's lowest key, to C6 on black, eight white keys of it on screen at a time. Touch handling (multitouch,
+/// A piano keyboard from A0, a grand piano's lowest key, to C6 on black, eight white keys of it on screen at a time
+/// (sixteen on a wide panel), edge to edge. Touch handling (multitouch,
 /// glissando, scrolling) is `InstrumentTouchView`'s.
 ///
 /// Where the keyboard is, is `position`: the index of the leftmost white key on screen (0 is A0, 23 is C4). `setPosition`
@@ -109,13 +110,11 @@ final class PianoKeyboardView: InstrumentTouchView {
     private static let visibleWhiteKeyCount = 8
     /// C0's pitch; the keyboard itself starts at A0 (21).
     private static let lowestPitch = 12
-    /// Black margin on each side of the keys.
-    private static let sideInset: CGFloat = 4.0
     private static let keyGap: CGFloat = 2.0
     /// How far a pressed key dips.
     private static let pressDepth: CGFloat = 4.0
 
-    /// Clips the keys to the space between the side margins; the keyboard slides inside it.
+    /// Clips the keys to the view; the keyboard slides inside it.
     private let clipView = UIView()
     private let contentView = UIView()
     private var whiteKeyViews: [WhiteKeyView] = []
@@ -124,17 +123,36 @@ final class PianoKeyboardView: InstrumentTouchView {
     /// Pitches held down, which may lie off screen once the keyboard moved under a held key.
     private var pressedPitches = Set<Int>()
 
-    /// Where the keyboard rests, as the leftmost white key's index.
+    /// Where the keyboard rests: the leftmost white key's index of the eight a narrow panel shows. A wide panel shows
+    /// `wideExtraKeys` more on each side (`displayedLeft`), so the same keys stay in its middle.
     private(set) var position: Int
     /// How far the keyboard is slid, in points: `position` whole keys at rest, anything between while dragged.
     private var offset: CGFloat = 0.0
     private var isGliding = false
     private var laidOutKeyWidth: CGFloat = 0.0
+    private var laidOutVisibleCount = 0
 
     var positionSettled: ((Int) -> Void)?
 
     static var maxPosition: Int {
         return PianoKeyboardView.whiteKeyCount - PianoKeyboardView.visibleWhiteKeyCount
+    }
+
+    private var visibleCount: Int {
+        return PianoKeyboardView.visibleWhiteKeyCount + (self.isWideLayout ? ChatInstrumentSession.pianoWideExtraKeys * 2 : 0)
+    }
+
+    private var extraKeys: Int {
+        return (self.visibleCount - PianoKeyboardView.visibleWhiteKeyCount) / 2
+    }
+
+    private var maxDisplayedLeft: Int {
+        return PianoKeyboardView.whiteKeyCount - self.visibleCount
+    }
+
+    /// The leftmost white key on screen for a resting position.
+    private func displayedLeft(_ position: Int) -> Int {
+        return min(max(0, position - self.extraKeys), self.maxDisplayedLeft)
     }
 
     init(position: Int) {
@@ -195,7 +213,7 @@ final class PianoKeyboardView: InstrumentTouchView {
     }
 
     private var whiteKeyWidth: CGFloat {
-        return max(0.0, self.bounds.width - PianoKeyboardView.sideInset * 2.0) / CGFloat(PianoKeyboardView.visibleWhiteKeyCount)
+        return max(0.0, self.bounds.width) / CGFloat(self.visibleCount)
     }
 
     /// A white key's length at rest: to the bottom, less the room a pressed key dips into.
@@ -224,12 +242,13 @@ final class PianoKeyboardView: InstrumentTouchView {
 
         let bounds = self.bounds
         let keyWidth = self.whiteKeyWidth
-        self.clipView.frame = CGRect(x: PianoKeyboardView.sideInset, y: 0.0, width: max(0.0, bounds.width - PianoKeyboardView.sideInset * 2.0), height: bounds.height)
-        if keyWidth != self.laidOutKeyWidth {
-            // A new width: the keyboard stays on its resting key.
+        self.clipView.frame = bounds
+        if keyWidth != self.laidOutKeyWidth || self.visibleCount != self.laidOutVisibleCount {
+            // A new width or key count: the keyboard stays on its resting keys.
             self.laidOutKeyWidth = keyWidth
+            self.laidOutVisibleCount = self.visibleCount
             self.stopGliding()
-            self.offset = CGFloat(self.position) * keyWidth
+            self.offset = CGFloat(self.displayedLeft(self.position)) * keyWidth
         }
         UIView.performWithoutAnimation {
             for (index, view) in self.whiteKeyViews.enumerated() {
@@ -255,7 +274,7 @@ final class PianoKeyboardView: InstrumentTouchView {
         }
     }
 
-    /// The key under a point: black keys lie over the white ones, so they win. The side margins play their edge key.
+    /// The key under a point: black keys lie over the white ones, so they win.
     override func pitch(at point: CGPoint) -> Int? {
         let bounds = self.bounds
         if point.y < 0.0 || point.y > bounds.height || point.x < 0.0 || point.x > bounds.width {
@@ -265,7 +284,7 @@ final class PianoKeyboardView: InstrumentTouchView {
         if width <= 0.0 {
             return nil
         }
-        let x = min(max(point.x - PianoKeyboardView.sideInset, 0.0), bounds.width - PianoKeyboardView.sideInset * 2.0 - 0.5) + self.offset
+        let x = min(max(point.x, 0.0), bounds.width - 0.5) + self.offset
         let contentPoint = CGPoint(x: x, y: point.y)
         let whiteIndex = max(0, min(PianoKeyboardView.whiteKeyCount - 1, Int(x / width)))
         for index in [whiteIndex - 1, whiteIndex] where index >= 0 && index < PianoKeyboardView.whiteKeyCount - 1 && PianoKeyboardView.hasBlackKey(afterWhite: index) {
@@ -305,7 +324,7 @@ final class PianoKeyboardView: InstrumentTouchView {
     // MARK: Position
 
     private var maxOffset: CGFloat {
-        return CGFloat(PianoKeyboardView.maxPosition) * self.whiteKeyWidth
+        return CGFloat(self.maxDisplayedLeft) * self.whiteKeyWidth
     }
 
     /// Jumps to a resting key at once (the panel's arrows).
@@ -317,7 +336,7 @@ final class PianoKeyboardView: InstrumentTouchView {
         self.contentView.layer.removeAllAnimations()
         self.isGliding = false
         self.position = position
-        self.offset = CGFloat(position) * self.whiteKeyWidth
+        self.offset = CGFloat(self.displayedLeft(position)) * self.whiteKeyWidth
         self.applyOffset()
     }
 
@@ -336,7 +355,7 @@ final class PianoKeyboardView: InstrumentTouchView {
     private func settleIfLifted(event: UIEvent?) {
         let allLifted = event?.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true
         let width = self.whiteKeyWidth
-        if allLifted && !self.isGliding && width > 0.0 && abs(self.offset - CGFloat(self.position) * width) > 0.5 {
+        if allLifted && !self.isGliding && width > 0.0 && abs(self.offset - CGFloat(self.displayedLeft(self.position)) * width) > 0.5 {
             self.glide(velocity: 0.0)
         }
     }
@@ -368,8 +387,9 @@ final class PianoKeyboardView: InstrumentTouchView {
         }
         // About as far as a scroll view's normal deceleration carries.
         let projected = self.offset - velocity * 0.3
-        let position = min(max(0, Int((projected / width).rounded())), PianoKeyboardView.maxPosition)
-        let target = CGFloat(position) * width
+        let left = min(max(0, Int((projected / width).rounded())), self.maxDisplayedLeft)
+        let position = left + self.extraKeys
+        let target = CGFloat(left) * width
         let distance = abs(target - self.offset)
         self.position = position
         self.offset = target

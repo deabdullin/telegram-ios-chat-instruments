@@ -66,6 +66,10 @@ func inputContextQueriesForChatPresentationIntefaceState(_ chatPresentationInter
     for (possibleQueryRange, possibleTypes, additionalStringRange) in textInputStateContextQueryRangeAndType(inputState) {
         let query = inputString.substring(with: possibleQueryRange)
         if possibleTypes == [.emoji] {
+            // A field holding just an instrument's emoji is the instrument, not a sticker search: no suggestions over it.
+            if chatInstrumentKind(inputText: inputState.inputText) != nil {
+                continue
+            }
             result.append(.emoji(query.basicEmoji.0))
         } else if possibleTypes == [.hashtag] {
             result.append(.hashtag(query))

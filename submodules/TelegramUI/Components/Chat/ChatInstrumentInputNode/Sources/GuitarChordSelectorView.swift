@@ -16,11 +16,20 @@ import GlassBackgroundComponent
 /// pinned chords are remembered between sessions.
 ///
 /// The view's bounds are the capsule; the column and a dragged circle lie outside them, to the left.
+///
+/// Wider than tall (a wide panel), the capsule lies on its side above the input field: its chords run left to right,
+/// upright, and it holds every chord, the pinned ones too. The column is not shown and nothing is pulled out; a finger
+/// on a chord only holds it.
 public final class GuitarChordSelectorView: UIView {
     fileprivate final class ChordItemView: UIView {
         let chord: GuitarChord
         let label = UILabel()
         weak var owner: GuitarChordSelectorView?
+        var isHorizontal = false {
+            didSet {
+                self.setNeedsLayout()
+            }
+        }
 
         init(chord: GuitarChord) {
             self.chord = chord
@@ -44,8 +53,8 @@ public final class GuitarChordSelectorView: UIView {
         override func layoutSubviews() {
             super.layoutSubviews()
             let bounds = self.bounds
-            // Rotated, so its unrotated size is the item's swapped.
-            self.label.bounds = CGRect(x: 0.0, y: 0.0, width: bounds.height, height: bounds.width)
+            // Rotated in a vertical capsule, so its unrotated size is the item's swapped.
+            self.label.bounds = self.isHorizontal ? CGRect(origin: CGPoint(), size: bounds.size) : CGRect(x: 0.0, y: 0.0, width: bounds.height, height: bounds.width)
             self.label.center = CGPoint(x: bounds.midX, y: bounds.midY)
         }
 
@@ -155,6 +164,12 @@ public final class GuitarChordSelectorView: UIView {
     private weak var heldPinned: PinnedChordView?
     private let hapticFeedback = UIImpactFeedbackGenerator(style: .light)
     private var isDark = false
+    private var isHorizontal = false
+
+    /// A label's turn at rest: along a vertical capsule, upright in a horizontal one.
+    private var restingLabelTransform: CGAffineTransform {
+        return self.isHorizontal ? .identity : CGAffineTransform(rotationAngle: .pi * 0.5)
+    }
 
     private var dragOutGesture: UIPanGestureRecognizer?
     /// The circle being pulled out of the capsule, and the capsule item it came from.
@@ -176,6 +191,8 @@ public final class GuitarChordSelectorView: UIView {
     private static let verticalInset: CGFloat = 8.0
     /// The capsule shows six chords at a time; the rest scroll.
     public static let preferredHeight: CGFloat = GuitarChordSelectorView.itemLength * 6.0 + GuitarChordSelectorView.verticalInset * 2.0
+    /// A horizontal capsule's length holding every chord.
+    public static let preferredHorizontalLength: CGFloat = GuitarChordSelectorView.itemLength * CGFloat(GuitarChord.all.count) + GuitarChordSelectorView.verticalInset * 2.0
     public static let maxPinnedCount = 5
     private static let columnSpacing: CGFloat = 6.0
     /// The gap between the column and the capsule.
@@ -273,6 +290,9 @@ public final class GuitarChordSelectorView: UIView {
             return true
         }
         // The column lies outside the capsule.
+        if self.columnView.isHidden {
+            return false
+        }
         let columnPoint = self.convert(point, to: self.columnView)
         return self.columnView.point(inside: columnPoint, with: event)
     }
@@ -336,7 +356,7 @@ public final class GuitarChordSelectorView: UIView {
         for itemView in self.itemViews {
             itemView.label.textColor = textColor
         }
-        let restingTransform = CGAffineTransform(rotationAngle: .pi * 0.5)
+        let restingTransform = self.restingLabelTransform
         for itemView in self.itemViews where itemView !== self.heldItem && itemView.label.transform != restingTransform {
             UIView.animate(withDuration: animated ? 0.2 : 0.0, animations: {
                 itemView.label.transform = restingTransform
@@ -347,15 +367,15 @@ public final class GuitarChordSelectorView: UIView {
             // while held, the label growing with it.
             let itemFrame = self.scrollView.convert(heldItem.frame, to: self)
             let restingFrame = itemFrame.insetBy(dx: 2.0, dy: 2.0)
-            let grownFrame = itemFrame.insetBy(dx: -8.0, dy: -4.0)
+            let grownFrame = self.isHorizontal ? itemFrame.insetBy(dx: -4.0, dy: -8.0) : itemFrame.insetBy(dx: -8.0, dy: -4.0)
             if self.lensView.alpha == 0.0 {
                 self.lensView.frame = restingFrame
-                self.lensView.update(size: restingFrame.size, cornerRadius: restingFrame.width * 0.5, isDark: self.isDark, tintColor: .init(kind: .clear), isInteractive: true, transition: .immediate)
+                self.lensView.update(size: restingFrame.size, cornerRadius: min(restingFrame.width, restingFrame.height) * 0.5, isDark: self.isDark, tintColor: .init(kind: .clear), isInteractive: true, transition: .immediate)
             }
             self.lensView.alpha = 1.0
             UIView.animate(withDuration: 0.3, delay: 0.0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
                 self.lensView.frame = grownFrame
-                heldItem.label.transform = CGAffineTransform(rotationAngle: .pi * 0.5).scaledBy(x: 1.18, y: 1.18)
+                heldItem.label.transform = restingTransform.scaledBy(x: 1.18, y: 1.18)
             })
             self.lensView.update(size: grownFrame.size, cornerRadius: min(grownFrame.width, grownFrame.height) * 0.5, isDark: self.isDark, tintColor: .init(kind: .clear), isInteractive: true, transition: .spring(duration: 0.3))
         } else if animated {
@@ -423,10 +443,14 @@ public final class GuitarChordSelectorView: UIView {
     /// Lays the capsule's chords out without the pinned ones.
     private func layoutItems(animated: Bool) {
         let width = self.bounds.width
+        let height = self.bounds.height
+        let isHorizontal = self.isHorizontal
         var y = GuitarChordSelectorView.verticalInset
         for itemView in self.itemViews {
-            let isPinned = self.isPinned(itemView.chord)
-            let frame = CGRect(x: 0.0, y: y, width: width, height: GuitarChordSelectorView.itemLength)
+            itemView.isHorizontal = isHorizontal
+            // A horizontal capsule holds the pinned chords too.
+            let isPinned = !isHorizontal && self.isPinned(itemView.chord)
+            let frame = isHorizontal ? CGRect(x: y, y: 0.0, width: GuitarChordSelectorView.itemLength, height: height) : CGRect(x: 0.0, y: y, width: width, height: GuitarChordSelectorView.itemLength)
             if isPinned {
                 itemView.isHidden = true
                 itemView.frame = frame
@@ -450,7 +474,8 @@ public final class GuitarChordSelectorView: UIView {
             }
             y += GuitarChordSelectorView.itemLength
         }
-        self.scrollView.contentSize = CGSize(width: width, height: y + GuitarChordSelectorView.verticalInset)
+        let length = y + GuitarChordSelectorView.verticalInset
+        self.scrollView.contentSize = isHorizontal ? CGSize(width: length, height: height) : CGSize(width: width, height: length)
     }
 
     // MARK: Pulling a chord out of the capsule
@@ -464,46 +489,58 @@ public final class GuitarChordSelectorView: UIView {
                 gesture.isEnabled = true
                 return
             }
-            self.releaseHeldChord()
-            let circle = PinnedChordView(chord: item.chord)
-            circle.update(isDark: self.isDark)
-            circle.center = self.scrollView.convert(CGPoint(x: item.frame.midX, y: item.frame.midY), to: self)
-            self.addSubview(circle)
-            item.alpha = 0.0
-            self.dragOutView = circle
-            self.dragOutItem = item
-            self.hapticFeedback.impactOccurred()
-            UIView.animate(withDuration: 0.25, delay: 0.0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-                circle.transform = CGAffineTransform(scaleX: 1.12, y: 1.12)
-                circle.center = location
-            })
+            self.dragOutBegan(item: item, location: location)
         case .changed:
-            guard let circle = self.dragOutView else {
-                return
-            }
-            circle.center = location
-            self.updateColumnGap(forDragAt: location, joiningCount: self.pinnedViews.count, excluding: nil)
+            self.dragOutChanged(location: location)
         case .ended, .cancelled, .failed:
-            guard let circle = self.dragOutView else {
-                return
-            }
-            self.dragOutView = nil
-            let item = self.dragOutItem
-            self.dragOutItem = nil
-            if gesture.state == .ended, let gapIndex = self.columnGapIndex {
-                self.columnGapIndex = nil
-                self.pin(circle: circle, at: gapIndex)
-            } else {
-                if location.x < GuitarChordSelectorView.returnThreshold && self.pinnedViews.count >= self.pinnedCapacity {
-                    // The column is full: the chord slips back into the capsule.
-                    self.hapticFeedback.impactOccurred()
-                }
-                self.columnGapIndex = nil
-                self.layoutColumn(excluding: nil, animated: true)
-                self.returnToCapsule(circle: circle, item: item)
-            }
+            self.dragOutEnded(location: location, completed: gesture.state == .ended)
         default:
             break
+        }
+    }
+
+    private func dragOutBegan(item: ChordItemView, location: CGPoint) {
+        self.releaseHeldChord()
+        let circle = PinnedChordView(chord: item.chord)
+        circle.update(isDark: self.isDark)
+        circle.center = self.scrollView.convert(CGPoint(x: item.frame.midX, y: item.frame.midY), to: self)
+        self.addSubview(circle)
+        item.alpha = 0.0
+        self.dragOutView = circle
+        self.dragOutItem = item
+        self.hapticFeedback.impactOccurred()
+        UIView.animate(withDuration: 0.25, delay: 0.0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            circle.transform = CGAffineTransform(scaleX: 1.12, y: 1.12)
+            circle.center = location
+        })
+    }
+
+    private func dragOutChanged(location: CGPoint) {
+        guard let circle = self.dragOutView else {
+            return
+        }
+        circle.center = location
+        self.updateColumnGap(forDragAt: location, joiningCount: self.pinnedViews.count, excluding: nil)
+    }
+
+    private func dragOutEnded(location: CGPoint, completed: Bool) {
+        guard let circle = self.dragOutView else {
+            return
+        }
+        self.dragOutView = nil
+        let item = self.dragOutItem
+        self.dragOutItem = nil
+        if completed, let gapIndex = self.columnGapIndex {
+            self.columnGapIndex = nil
+            self.pin(circle: circle, at: gapIndex)
+        } else {
+            if location.x < GuitarChordSelectorView.returnThreshold && self.pinnedViews.count >= self.pinnedCapacity {
+                // The column is full: the chord slips back into the capsule.
+                self.hapticFeedback.impactOccurred()
+            }
+            self.columnGapIndex = nil
+            self.layoutColumn(excluding: nil, animated: true)
+            self.returnToCapsule(circle: circle, item: item)
         }
     }
 
@@ -667,14 +704,33 @@ public final class GuitarChordSelectorView: UIView {
 
     public func update(size: CGSize, isDark: Bool, transition: ComponentTransition) {
         self.isDark = isDark
+        let isHorizontal = size.width > size.height
+        if isHorizontal != self.isHorizontal {
+            // Turning lets go of a held chord and ends a drag; the list starts again from its first chord.
+            self.releaseHeldChord()
+            if self.dragOutView != nil {
+                self.dragOutEnded(location: CGPoint(x: size.width * 0.5, y: size.height * 0.5), completed: false)
+            }
+            self.isHorizontal = isHorizontal
+            self.scrollView.contentOffset = CGPoint()
+            self.scrollView.alwaysBounceVertical = !isHorizontal
+            self.scrollView.alwaysBounceHorizontal = isHorizontal
+            self.scrollView.showsHorizontalScrollIndicator = false
+            for itemView in self.itemViews {
+                itemView.label.transform = self.restingLabelTransform
+            }
+        }
         let bounds = CGRect(origin: CGPoint(), size: size)
+        let cornerRadius = min(size.width, size.height) * 0.5
         transition.setFrame(view: self.backgroundView, frame: bounds)
-        self.backgroundView.update(size: size, cornerRadius: size.width * 0.5, isDark: isDark, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
+        self.backgroundView.update(size: size, cornerRadius: cornerRadius, isDark: isDark, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
 
         transition.setFrame(view: self.scrollView, frame: bounds)
         // The ends are rounded: keep the list's first and last items inside the straight part.
-        self.scrollView.layer.cornerRadius = size.width * 0.5
+        self.scrollView.layer.cornerRadius = cornerRadius
         self.layoutItems(animated: false)
+        // Lying on its side, the capsule has no column: its chords are in the capsule.
+        self.columnView.isHidden = isHorizontal
 
         self.columnView.frame = CGRect(x: -GuitarChordSelectorView.columnGap - GuitarChordSelectorView.width, y: 0.0, width: GuitarChordSelectorView.width, height: size.height)
         // A shorter capsule than before may no longer hold every pinned chord: the extra ones stay pinned but hidden.
@@ -696,7 +752,7 @@ extension GuitarChordSelectorView: UIGestureRecognizerDelegate {
         guard gestureRecognizer === self.dragOutGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        if self.columnTouch != nil || self.heldPinned != nil {
+        if self.isHorizontal || self.columnTouch != nil || self.heldPinned != nil {
             return false
         }
         // Only a leftward swipe that starts on a chord in the capsule.

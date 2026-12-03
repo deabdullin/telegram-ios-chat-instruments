@@ -26,6 +26,24 @@ final class DrumPadsView: InstrumentTouchView {
         PadSpec(drum: .crash2, center: CGPoint(x: 0.853, y: 0.841), radius: 0.266, isCymbal: true, hasRings: false)
     ]
 
+    /// A wide panel (a phone in landscape): the same pads in a staggered row across the width. Centres are fractions of
+    /// the width and height, radii fractions of the height, so the pads stay as round and as large as the panel's height
+    /// allows instead of stretching with the width. Same drums; later pads lie over earlier ones.
+    private static let wideSpecs: [PadSpec] = [
+        PadSpec(drum: .crash, center: CGPoint(x: 0.075, y: 0.30), radius: 0.44, isCymbal: true, hasRings: false),
+        PadSpec(drum: .ride, center: CGPoint(x: 0.835, y: 0.32), radius: 0.42, isCymbal: true, hasRings: false),
+        PadSpec(drum: .snare, center: CGPoint(x: 0.215, y: 0.66), radius: 0.36, isCymbal: false, hasRings: false),
+        PadSpec(drum: .highTom, center: CGPoint(x: 0.345, y: 0.32), radius: 0.33, isCymbal: false, hasRings: false),
+        PadSpec(drum: .lowTom, center: CGPoint(x: 0.705, y: 0.62), radius: 0.33, isCymbal: false, hasRings: false),
+        PadSpec(drum: .hiHat, center: CGPoint(x: 0.95, y: 0.74), radius: 0.36, isCymbal: true, hasRings: true),
+        PadSpec(drum: .kick, center: CGPoint(x: 0.52, y: 0.56), radius: 0.52, isCymbal: false, hasRings: false),
+        PadSpec(drum: .crash2, center: CGPoint(x: 0.06, y: 0.86), radius: 0.30, isCymbal: true, hasRings: false)
+    ]
+
+    private var currentSpecs: [PadSpec] {
+        return self.isWideLayout ? DrumPadsView.wideSpecs : DrumPadsView.specs
+    }
+
     private final class PadView: UIView {
         private let gradientLayer = CAGradientLayer()
         private let ringsLayer = CAShapeLayer()
@@ -157,13 +175,19 @@ final class DrumPadsView: InstrumentTouchView {
     /// the chat's rounded edge.
     private func padCircle(_ spec: PadSpec) -> (center: CGPoint, radius: CGFloat) {
         let area = self.playArea
-        return (CGPoint(x: area.minX + spec.center.x * area.width, y: area.minY + spec.center.y * area.height), spec.radius * area.width)
+        let radius = spec.radius * (self.isWideLayout ? area.height : area.width)
+        return (CGPoint(x: area.minX + spec.center.x * area.width, y: area.minY + spec.center.y * area.height), radius)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
 
-        for spec in DrumPadsView.specs {
+        // Stacking follows the layout's order, below zero so the panel's lock overlay (a subview too) stays on top.
+        let specs = self.currentSpecs
+        for (index, spec) in specs.enumerated() {
+            self.padViews[spec.drum]?.layer.zPosition = CGFloat(index - specs.count)
+        }
+        for spec in self.currentSpecs {
             guard let padView = self.padViews[spec.drum] else {
                 continue
             }
@@ -178,7 +202,7 @@ final class DrumPadsView: InstrumentTouchView {
         if !self.bounds.contains(point) {
             return nil
         }
-        for spec in DrumPadsView.specs.reversed() {
+        for spec in self.currentSpecs.reversed() {
             let (center, radius) = self.padCircle(spec)
             let dx = point.x - center.x
             let dy = point.y - center.y
