@@ -4566,8 +4566,55 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         })
     }
 
+    private var instrumentEmojiKeyboardButton: UIButton?
+
+    private func updateInstrumentEmojiKeyboardButton() {
+        guard self.instrumentState.phase == .ready,
+              let state = self.presentationInterfaceState, case .instrument = state.inputMode,
+              let editor = self.richTextInputNode, let text = editor.attributedText,
+              chatInstrumentKind(inputText: text) != nil,
+              let rect = editor.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: text.length)),
+              !rect.isEmpty else {
+            self.instrumentEmojiKeyboardButton?.removeFromSuperview()
+            self.instrumentEmojiKeyboardButton = nil
+            return
+        }
+
+        let emojiFrame = editor.asNode.view.convert(rect, to: self.view)
+        let field = self.textInputContainerBackgroundView
+        let fieldFrame = field.convert(field.bounds, to: self.view)
+        let targetFrame = CGRect(
+            x: emojiFrame.midX - max(44.0, emojiFrame.width) * 0.5,
+            y: emojiFrame.midY - max(44.0, emojiFrame.height) * 0.5,
+            width: max(44.0, emojiFrame.width),
+            height: max(44.0, emojiFrame.height)
+        ).intersection(fieldFrame)
+
+        let button: UIButton
+        if let current = self.instrumentEmojiKeyboardButton {
+            button = current
+        } else {
+            button = UIButton(type: .custom)
+            button.addTarget(self, action: #selector(self.instrumentEmojiKeyboardPressed), for: .touchUpInside)
+            self.view.addSubview(button)
+            self.instrumentEmojiKeyboardButton = button
+        }
+        button.accessibilityLabel = state.strings.VoiceOver_Keyboard
+        button.isHidden = targetFrame.isEmpty
+        button.frame = targetFrame.isEmpty ? .zero : targetFrame
+    }
+
+    @objc private func instrumentEmojiKeyboardPressed() {
+        guard self.instrumentState.phase == .ready,
+              let state = self.presentationInterfaceState, case .instrument = state.inputMode else {
+            return
+        }
+        self.switchToSystemKeyboard()
+    }
+
     private func updateInstrumentEmoji() {
         self.updateInstrumentCaret()
+        self.updateInstrumentEmojiKeyboardButton()
         // Ready to play, the field shows the plain emoji; once something was played the status takes its place, so
         // the glyph is masked away from then on.
         guard self.isInstrumentWithMelody, let richTextInputNode = self.richTextInputNode, let attributedText = richTextInputNode.attributedText, let kind = chatInstrumentKind(inputText: attributedText), let editorEmojiRect = richTextInputNode.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: attributedText.length)), editorEmojiRect.width > 0.0, editorEmojiRect.height > 0.0 else {
@@ -6840,6 +6887,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.interfaceInteraction?.stopIncomingStreamingMessage()
     }
     
+    private func switchToSystemKeyboard() {
+        if let customSwitchToKeyboard = self.customSwitchToKeyboard {
+            customSwitchToKeyboard()
+        } else {
+            self.interfaceInteraction?.updateInputModeAndDismissedButtonKeyboardMessageId { state in
+                return (.text, state.keyboardButtonsMessage?.id)
+            }
+        }
+    }
+
     @objc func accessoryItemButtonPressed(_ button: UIView) {
         for (item, currentButton) in self.accessoryItemButtons {
             if currentButton === button {
@@ -6847,13 +6904,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 case let .input(isEnabled, inputMode), let .botInput(isEnabled, inputMode):
                     switch inputMode {
                         case .keyboard:
-                            if let customSwitchToKeyboard = self.customSwitchToKeyboard {
-                                customSwitchToKeyboard()
-                            } else {
-                                self.interfaceInteraction?.updateInputModeAndDismissedButtonKeyboardMessageId({ state in
-                                    return (.text, state.keyboardButtonsMessage?.id)
-                                })
-                            }
+                            self.switchToSystemKeyboard()
                         case .stickers, .emoji:
                             if isEnabled {
                                 self.interfaceInteraction?.openStickers()
