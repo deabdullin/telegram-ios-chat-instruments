@@ -320,10 +320,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// ones, from the window and the keyboard notifications) still leave the instrument out, so that it comes up in
     /// the animated layout that follows rather than appearing at once.
     private var instrumentHeldForReveal = false
-    private var keyboardAwaitsInstrumentDismissal = false
+    private weak var instrumentDismissingForKeyboard: ChatInstrumentInputNode?
     private var instrumentKeyboardSwitchTimer: SwiftSignalKit.Timer?
     private static let instrumentRevealDelay: Double = 0.22
-    private static let keyboardRevealDelay: Double = 0.18
     
     private(set) var textInputPanelNode: ChatTextInputPanelNode?
     
@@ -1360,6 +1359,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         let transition: ContainedViewLayoutTransition
         if let _ = self.scheduledAnimateInAsOverlayFromNode {
             transition = .immediate
+        } else if let dismissing = self.instrumentDismissingForKeyboard, self.inputNode === dismissing {
+            // A send may request immediate layout. Move the composer and outgoing panel together
+            // before allowing UIKit to start its independent keyboard animation.
+            transition = .animated(duration: 0.2, curve: .easeInOut)
         } else {
             transition = protoTransition
         }
@@ -3272,7 +3275,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             })
         }
         
-        if let disappearingNode = self.disappearingNode {
+        if let disappearingNode = self.disappearingNode, disappearingNode !== self.instrumentDismissingForKeyboard {
             let targetY: CGFloat
             if restingBottomInset.isLess(than: insets.bottom) {
                 targetY = layout.size.height - insets.bottom
@@ -3307,6 +3310,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     if let strongSelf = self {
                         if strongSelf.disappearingNode === dismissedInputNode {
                             strongSelf.disappearingNode = nil
+                        }
+                        if strongSelf.instrumentDismissingForKeyboard === dismissedInputNode, strongSelf.inputNode !== dismissedInputNode {
+                            dismissedInputNode.removeFromSupernode()
+                            strongSelf.instrumentDismissingForKeyboard = nil
+                            strongSelf.applyDeferredKeyboardInputView()
+                            if case .text = strongSelf.chatPresentationInterfaceState.inputMode, strongSelf.chatPresentationInterfaceStateRequiresInputFocus(strongSelf.chatPresentationInterfaceState), strongSelf.view.window != nil {
+                                strongSelf.ensureInputViewFocused()
+                            }
+                            return
                         }
                         if strongSelf.inputNode !== dismissedInputNode {
                             dismissedInputNode.alpha = 0.0
@@ -3897,10 +3909,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
 
     private let emptyInputView = EmptyKeyboardInputView()
     private func chatPresentationInterfaceStateInputView(_ state: ChatPresentationInterfaceState) -> UIView? {
+        if self.instrumentDismissingForKeyboard != nil {
+            return self.emptyInputView
+        }
         switch state.inputMode {
         case .text:
-            // The instrument is still going down: the keyboard comes up after it.
-            return self.keyboardAwaitsInstrumentDismissal ? self.emptyInputView : nil
+            return nil
         case .instrument where self.instrumentAwaitsKeyboardDismissal:
             // The keyboard is sliding down first; the empty input view goes in once it is out of sight.
             return nil
@@ -4292,15 +4306,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if case .text = previous.inputMode {
             wasText = true
         }
-        var isText = false
-        if case .text = updated.inputMode {
-            isText = true
-        }
         let isFieldFocused = self.textInputPanelNode?.richTextInputNode?.isInputFirstResponder ?? false
         
         if wasText && isInstrument {
             let keyboardHeight = self.validLayout?.0.inputHeight ?? 0.0
-            self.cancelInstrumentKeyboardSwitch()
+            self.cancelInstrumentKeyboardSwitch(reloadKeyboard: false)
             if isFieldFocused && keyboardHeight > 50.0 && !(self.inputNode is ChatInstrumentInputNode), let window = self.context.sharedContext.mainWindow {
                 self.instrumentAwaitsKeyboardDismissal = true
                 // The slide starts once this state's own layout pass is committed, so that the field moves only with
@@ -4313,21 +4323,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     self.startInstrumentKeyboardSlideOut(window: window)
                 }
             }
-        } else if wasInstrument && isText {
+        } else if wasInstrument && !isInstrument {
             self.cancelInstrumentKeyboardSwitch()
-            if isFieldFocused && self.inputNode is ChatInstrumentInputNode {
-                self.keyboardAwaitsInstrumentDismissal = true
-                self.instrumentKeyboardSwitchTimer = SwiftSignalKit.Timer(timeout: ChatControllerNode.keyboardRevealDelay, repeat: false, completion: { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    self.instrumentKeyboardSwitchTimer = nil
-                    self.keyboardAwaitsInstrumentDismissal = false
-                    self.applyDeferredKeyboardInputView()
-                }, queue: .mainQueue())
-                self.instrumentKeyboardSwitchTimer?.start()
-            }
-        } else if (self.instrumentAwaitsKeyboardDismissal && !isInstrument) || (self.keyboardAwaitsInstrumentDismissal && !isText) {
+            self.instrumentDismissingForKeyboard = (self.inputNode ?? self.disappearingNode) as? ChatInstrumentInputNode
+        } else if (self.instrumentAwaitsKeyboardDismissal && !isInstrument) || (self.instrumentDismissingForKeyboard != nil && isInstrument) {
             self.cancelInstrumentKeyboardSwitch()
         }
     }
@@ -4363,7 +4362,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.instrumentKeyboardSwitchTimer?.start()
     }
 
-    private func cancelInstrumentKeyboardSwitch() {
+    private func cancelInstrumentKeyboardSwitch(reloadKeyboard: Bool = true) {
         self.instrumentKeyboardSwitchTimer?.invalidate()
         self.instrumentKeyboardSwitchTimer = nil
         if self.instrumentAwaitsKeyboardDismissal || self.instrumentHeldForReveal {
@@ -4372,9 +4371,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             // Does nothing unless the keyboard is still slid out (the slide may not have started yet).
             self.context.sharedContext.mainWindow?.restoreKeyboardAfterSlideOut()
         }
-        if self.keyboardAwaitsInstrumentDismissal {
-            self.keyboardAwaitsInstrumentDismissal = false
-            self.applyDeferredKeyboardInputView()
+        if self.instrumentDismissingForKeyboard != nil {
+            self.instrumentDismissingForKeyboard = nil
+            if reloadKeyboard {
+                self.applyDeferredKeyboardInputView()
+            }
         }
     }
     

@@ -3205,10 +3205,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let richTextInputNode = self.richTextInputNode {
             transition.updateAlpha(node: richTextInputNode.asNode, alpha: audioRecordingItemsAlpha)
         }
-        for (_, button) in self.accessoryItemButtons {
-            transition.updateAlpha(layer: button.layer, alpha: audioRecordingItemsAlpha)
-        }
-        
         leftInset += leftMenuInset
         
         let composeButtonsOffset: CGFloat = 0.0
@@ -3481,6 +3477,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             nextButtonTopRight.x -= sendActionButtonsSize.width
         }
         for (item, button) in self.accessoryItemButtons.reversed() {
+            let accessoryAlpha: CGFloat
+            if case .input(_, .keyboard) = item, self.isInstrumentWithMelody {
+                accessoryAlpha = 0.0
+            } else {
+                accessoryAlpha = audioRecordingItemsAlpha
+            }
             let buttonSize = CGSize(width: button.buttonWidth, height: minimalInputHeight)
             button.updateLayout(item: item, size: buttonSize)
             let buttonFrame = CGRect(origin: CGPoint(x: nextButtonTopRight.x - buttonSize.width, y: nextButtonTopRight.y + floor((minimalInputHeight - buttonSize.height) / 2.0)), size: buttonSize)
@@ -3489,13 +3491,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 button.frame = buttonFrame.offsetBy(dx: -additionalOffset, dy: 0.0)
                 transition.updateFrame(layer: button.layer, frame: buttonFrame)
                 if animatedTransition {
-                    button.layer.animateAlpha(from: 0.0, to: audioRecordingItemsAlpha, duration: 0.25)
+                    button.layer.animateAlpha(from: 0.0, to: accessoryAlpha, duration: 0.25)
                     button.layer.animateScale(from: 0.2, to: 1.0, duration: 0.25)
                 }
             } else {
                 transition.updateFrame(layer: button.layer, frame: buttonFrame)
             }
-            transition.updateAlpha(layer: button.layer, alpha: audioRecordingItemsAlpha)
+            transition.updateAlpha(layer: button.layer, alpha: accessoryAlpha)
             nextButtonTopRight.x -= buttonSize.width
             nextButtonTopRight.x -= accessoryButtonSpacing
             switch item.key {
@@ -4425,6 +4427,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         return
                     }
                     let phaseChanged = self.instrumentState.phase != state.phase
+                    if self.instrumentState.phase == .ready && state.phase == .recording && !UIAccessibility.isReduceMotionEnabled {
+                        self.fadeReadyInstrumentEmoji()
+                    }
                     self.instrumentState = state
                     self.updateInstrumentStrip()
                     self.updateInstrumentEmoji()
@@ -4482,10 +4487,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             isInstrument = true
         }
         for (item, button) in self.accessoryItemButtons {
-            if isInstrument, case .input(_, .keyboard) = item {
-                button.isHidden = self.isInstrumentWithMelody
-            } else {
-                button.isHidden = false
+            let fadeKeyboard = isInstrument && self.isInstrumentWithMelody
+            if case .input(_, .keyboard) = item, fadeKeyboard {
+                if button.alpha != 0.0 {
+                    button.alpha = 0.0
+                    if !UIAccessibility.isReduceMotionEnabled {
+                        button.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18)
+                    }
+                }
+                button.isUserInteractionEnabled = false
+            } else if case .input(_, .keyboard) = item {
+                button.isUserInteractionEnabled = true
             }
         }
     }
@@ -4535,6 +4547,25 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
     }
     
+    private func fadeReadyInstrumentEmoji() {
+        guard let editor = self.richTextInputNode, let text = editor.attributedText,
+              chatInstrumentKind(inputText: text) != nil,
+              let rect = editor.firstSelectionRect(forCharacterRange: NSRange(location: 0, length: text.length)),
+              !rect.isEmpty else {
+            return
+        }
+        let editorView = editor.asNode.view
+        guard let snapshot = editorView.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero) else {
+            return
+        }
+        snapshot.frame = editorView.convert(rect, to: self.view)
+        snapshot.isUserInteractionEnabled = false
+        self.view.addSubview(snapshot)
+        snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18, removeOnCompletion: false, completion: { [weak snapshot] _ in
+            snapshot?.removeFromSuperview()
+        })
+    }
+
     private func updateInstrumentEmoji() {
         self.updateInstrumentCaret()
         // Ready to play, the field shows the plain emoji; once something was played the status takes its place, so
@@ -4663,6 +4694,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 }
                 self.view.addSubview(statusView)
                 self.instrumentStatusView = statusView
+                if self.instrumentState.phase == .recording && !UIAccessibility.isReduceMotionEnabled {
+                    statusView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.18)
+                }
             }
             statusView.textColor = textColor
             let width = statusView.update(mode: mode)
